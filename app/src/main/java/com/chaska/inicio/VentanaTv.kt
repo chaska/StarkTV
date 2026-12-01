@@ -9,7 +9,6 @@ import android.media.tv.TvContract
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import android.media.tv.TvView
-import android.net.Uri
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -184,14 +183,6 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
 
     /** Entrada HDMI o AV que se está viendo (null con la antena). */
     private var entradaExterna: String? = null
-
-    /**
-     * Lo que se ve ahora, para abrirlo en la app de TV de la tele («ver este canal»): el canal de la lista, la fila
-     * del sistema (sin lista) o la entrada HDMI/AV. null si aún no hay nada.
-     */
-    fun queSeVe(): Uri? = entradaExterna?.let { TvContract.buildChannelUriForPassthroughInput(it) }
-        ?: canales.getOrNull(actual)?.let { TvContract.buildChannelUri(it.id) }
-        ?: idCanal.takeIf { it > 0 }?.let { TvContract.buildChannelUri(it) }
 
     /** Sonido de la ventana: apagado por defecto para no pisar al resto. */
     fun sonido(con: Boolean) = tv.setStreamVolume(if (con) 1f else 0f)
@@ -581,6 +572,31 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
                 if (nombre == null) base else "$nombre ($base)"
             }
         }
+        /**
+         * Abre la fuente [fuente] (0 Antena, 1-3 HDMI, 4 AV) a pantalla completa con la app de TV de la propia tele,
+         * que es la que pone bien la imagen y tiene sus ajustes (tuerca: imagen, sonido, formato). El 1/12 se probó
+         * un visor propio de Stark TV y se quitó: salía ampliado y sin esos ajustes. La lentitud de entonces (un
+         * minuto) era de cómo estaba la tele (apps desactivadas); tras el reseteo la app de la tele va rápida.
+         * Se le dice el paquete de la app de TV: con el launcher de Google activo, el «ver canal» sin paquete se lo
+         * podía quedar él.
+         */
+        fun cambiarFuente(ctx: Context, fuente: Int) {
+            val tv = APPS_TV.firstOrNull { Apps.intentDe(ctx, it) != null }
+            if (fuente > 0 && tv != null) {
+                val tim = ctx.getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager
+                val todas = try { tim?.tvInputList ?: emptyList() } catch (e: Exception) { emptyList() }
+                val id = puerto(todas, fuente)?.id
+                if (id != null) {
+                    val ver = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                        .setDataAndType(TvContract.buildChannelUriForPassthroughInput(id), TvContract.Channels.CONTENT_ITEM_TYPE)
+                        .setPackage(tv).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try { ctx.startActivity(ver); return } catch (e: Exception) { Log.w(TAG, "abrir fuente $fuente: $e") }
+                }
+            }
+            val app = tv?.let { Apps.intentDe(ctx, it) } ?: return
+            try { ctx.startActivity(app.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { Log.w(TAG, "abrir la app de TV: $e") }
+        }
+
         const val K_PROPIOS = "canales_propios"
         const val K_NUMEROS = "canales_numeros"
         const val K_RADIOS = "canales_radios"

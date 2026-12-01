@@ -31,6 +31,20 @@ object Sobran {
 
     private var cache: List<Paquete>? = null
 
+    /**
+     * Nunca se desactivan, aunque estén en la lista o ya estuvieran apagadas: sin ellas el mando deja de funcionar.
+     * El «partnercustomizer» de Xiaomi no es el asistente de estreno: atiende INPUT y Ajustes del mando (visto el 1/12
+     * en la MOOR2). Y el launcher de Google abre el panel de INPUT. Si están apagadas, el repaso las vuelve a encender.
+     */
+    val NUNCA = setOf(
+        "com.xiaomi.android.tvsetup.partnercustomizer",
+        // Servicio de configuración de las Xiaomi (no «de filas»): sin él, la app de arriba se cuelga esperándolo
+        // y Android la mata en cada pulsación de INPUT o Ajustes (ANR, traza del 1/12 en la MOOR2).
+        "mitv.service",
+        "com.google.android.tvlauncher",
+        "com.google.android.apps.tv.launcherx",
+    )
+
     private fun lista(ctx: Context): List<Paquete> = cache ?: try {
         val j = JSONObject(ctx.assets.open("sobran.json").bufferedReader().use { it.readText() })
         val fuentes = j.getJSONObject("fuentes")
@@ -38,7 +52,7 @@ object Sobran {
         (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             Paquete(o.getString("p"), o.optString("d").ifBlank { null }, fuentes.optString(o.optString("o"), ""))
-        }.filter { Adb.esPaquete(it.paquete) }
+        }.filter { Adb.esPaquete(it.paquete) && it.paquete !in NUNCA }
     } catch (e: Exception) {
         Log.w(TAG, "sobran: no se pudo leer la lista: $e"); emptyList()
     }.also { cache = it }
@@ -47,7 +61,7 @@ object Sobran {
     fun elegidas(aj: Ajustes): Set<String> {
         val s = aj.quitarPaquetes.split(',').filter { Adb.esPaquete(it) }.toMutableSet()
         if (aj.quitarFast) s += Adb.FAST                  // la opción antigua de los canales FAST
-        return s
+        return s - NUNCA
     }
 
     private fun guardar(aj: Ajustes, s: Set<String>) {
@@ -124,7 +138,7 @@ object Sobran {
         val aj = Ajustes(app)
         val s = elegidas(aj)
         val ahora = android.os.SystemClock.elapsedRealtime()
-        if (s.isEmpty() || repasando || (!siempre && ahora - ultimoRepaso < 10 * 60_000L && ultimoRepaso != 0L)) return
+        if (repasando || (!siempre && ahora - ultimoRepaso < 10 * 60_000L && ultimoRepaso != 0L)) return
         repasando = true
         Thread {
             try {
@@ -136,6 +150,13 @@ object Sobran {
                 }
                 if (activas == null) { Log.i(TAG, "sobran: sin depuración, no se puede repasar"); return@Thread }
                 val on = activas.lineSequence().map { it.trim().removePrefix("package:") }.toSet()
+                // Las imprescindibles que estén apagadas (por una versión vieja de Stark TV) se vuelven a encender.
+                val apagadas = Adb.shell(app, "pm list packages -d")?.lineSequence()?.map { it.trim().removePrefix("package:") }?.toSet().orEmpty()
+                val encender = NUNCA.filter { it in apagadas }
+                if (encender.isNotEmpty()) {
+                    Adb.shell(app, encender.joinToString("; ") { "pm enable $it" })
+                    Log.i(TAG, "sobran: vueltas a encender (hacen falta para el mando) ${encender.joinToString()}")
+                }
                 val volver = s.filter { it in on }
                 if (volver.isNotEmpty()) {
                     Adb.shell(app, volver.joinToString("; ") { "pm disable-user --user 0 $it" })

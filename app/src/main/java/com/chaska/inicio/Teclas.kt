@@ -29,10 +29,38 @@ class Teclas : AccessibilityService() {
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) e.packageName?.toString()?.let {
             if (it != delante) Encendido.delante(this, it)
             delante = it
+            if (Ajustes(this).tomarInicio && esInicioDeLaTele(it, e.className?.toString())) despues {
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // Tras pulsar Inicio, Android hace esperar 5 s a cualquier app que no sea del sistema (visto el 1/12:
+                // Inicio 08:01.46, Stark delante 08:06.47). La depuración sí puede saltarse esa espera: entra en ~0,5 s.
+                if (Adb.conectado || java.io.File(filesDir, "adbkey").isFile) Adb.enSegundoPlano(this, "am start -n $packageName/.MainActivity")
+            }
         }
     }
 
     override fun onInterrupt() {}
+
+    /**
+     * ¿Es la pantalla de inicio de la tele (su launcher, o la de reserva de Android)? Con «Launcher por defecto»
+     * Stark TV se pone delante en cuanto sale (1/12): así el launcher de la tele sigue activo y no se pierde lo que
+     * depende de él (el panel de INPUT en las Xiaomi). Solo su pantalla de inicio: su panel de entradas no cuenta.
+     */
+    private fun esInicioDeLaTele(paquete: String, clase: String?): Boolean {
+        if (paquete == packageName) return false
+        val inicios = try {
+            packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+        } catch (e: Exception) { return false }
+        val suyo = inicios.firstOrNull { it.activityInfo.packageName == paquete } ?: return false
+        // Con el mando, cuando el launcher ya estaba abierto el aviso no siempre trae el nombre de su pantalla
+        // (llega una vista o nada). Vale todo lo de su paquete salvo otra pantalla suya (panel de INPUT, avisos…).
+        val si = clase == null || clase == suyo.activityInfo.name || !esPantallaDe(paquete, clase)
+        Log.i(TAG, "inicio de la tele: $paquete/$clase → ${if (si) "Stark TV delante" else "es un panel suyo, se deja"}")
+        return si
+    }
+
+    private fun esPantallaDe(paquete: String, clase: String) = try {
+        packageManager.getActivityInfo(android.content.ComponentName(paquete, clase), 0); true
+    } catch (e: Exception) { false }
 
     /** Si Google Play actualiza (o algo activa) una app del registro de «Apps que sobran», se vuelve a desactivar. */
     private val cambiosDeApps = object : android.content.BroadcastReceiver() {
@@ -44,6 +72,7 @@ class Teclas : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected(); servicio = this
+        filtrarTeclas(Pap.activo(Ajustes(this)))           // de serie apagado (teclas.xml); encendido solo con el PAP
         // El servicio vive mientras la TV está encendida: buen sitio para enterarse de los cambios de apps.
         registerReceiver(cambiosDeApps, android.content.IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_REPLACED); addAction(Intent.ACTION_PACKAGE_CHANGED); addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -89,43 +118,24 @@ class Teclas : AccessibilityService() {
         SelectorPap.actual?.cerrar(); super.onDestroy()
     }
 
+    /**
+     * Solo llega con el filtro encendido, es decir, con el PAP en pantalla (ver [filtrarTeclas]). Fuera del PAP
+     * Stark TV no se mete en ninguna tecla de ninguna app: la tuerca y la estrella dentro del inicio las coge la
+     * propia MainActivity, que es lo normal en una app (1/12, tras ver que el filtro fijo rompía el mando).
+     */
     override fun onKeyEvent(e: KeyEvent): Boolean {
-        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0)
-            // Solo para depurar (adb shell setprop log.tag.InicioTV DEBUG): no se registra lo que se pulsa.
-            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, "tecla ${e.keyCode} ${KeyEvent.keyCodeToString(e.keyCode)} scan=${e.scanCode} delante=$delante")
-        // Último minuto del temporizador de apagado: OK sigue viendo (y no va a la app).
-        if (Encendido.avisando && (e.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || e.keyCode == KeyEvent.KEYCODE_ENTER)) {
-            if (e.action == KeyEvent.ACTION_UP) despues { Encendido.seguirViendo(this) }
-            return true
-        }
-        // Con el PAP en marcha, Android TV no vuelve al inicio con la tecla Inicio (intenta abrir
-        // «todas las apps» y falla). Inicio corto abre el selector; mantenido, sale del PAP.
+        if (!Pap.activo(Ajustes(this))) return false
         // Selector del PAP abierto (no tiene foco, para no molestar a la app de debajo): las teclas van a él.
         val selector = SelectorPap.actual
-        if (selector != null && SelectorPap.visible && e.keyCode !in TECLAS_AJUSTES && e.keyCode !in TECLAS_SISTEMA) {
+        if (selector != null && SelectorPap.visible && e.keyCode !in TECLAS_AJUSTES && e.keyCode !in TECLAS_ESTRELLA &&
+            e.keyCode !in TECLAS_SISTEMA) {
             val copia = KeyEvent(e)
             despues { selector.tecla(copia) }
             return true
         }
-        // Durante el PAP la tuerca cambia de parte (abre el selector) y mantenida cierra el PAP.
-        // Es la tecla que llega siempre: Inicio no llega si una app tiene un vídeo a pantalla completa.
-        // La estrella del mando: en el PAP hace de tuerca; en el inicio de Stark TV abre sus favoritos.
-        if (e.keyCode in TECLAS_ESTRELLA) {
-            val pap = Pap.activo(Ajustes(this))
-            if (!pap && !MainActivity.enInicio) return false            // en otra app, lo de siempre
-            if (pap) {
-                if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 1) { largo = true; despues { Pap.cerrar(this, Ajustes(this)) } }
-                if (e.action == KeyEvent.ACTION_UP) {
-                    if (!largo) despues { val s = SelectorPap.actual; if (s != null && SelectorPap.visible) s.seguir() else Pap.selector(this) }
-                    largo = false
-                }
-            } else if (e.action == KeyEvent.ACTION_UP) despues {
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(MainActivity.EXTRA_FAVORITOS, true))
-            }
-            return true
-        }
-        if (e.keyCode in TECLAS_AJUSTES && Pap.activo(Ajustes(this))) {
+        // La tuerca o la estrella abren el selector y mantenidas cierran el PAP. Es lo que llega siempre:
+        // Inicio no llega si una app tiene un vídeo a pantalla completa.
+        if (e.keyCode in TECLAS_AJUSTES || e.keyCode in TECLAS_ESTRELLA) {
             if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 1) { largo = true; despues { Pap.cerrar(this, Ajustes(this)) } }
             if (e.action == KeyEvent.ACTION_UP) {
                 if (!largo) despues { val s = SelectorPap.actual; if (s != null && SelectorPap.visible) s.seguir() else Pap.selector(this) }
@@ -133,26 +143,34 @@ class Teclas : AccessibilityService() {
             }
             return true
         }
-        // Inicio en el PAP: se sale del PAP y se cierran sus apps (el selector va con la tuerca o la estrella).
-        if (e.keyCode == KeyEvent.KEYCODE_HOME && Pap.activo(Ajustes(this))) {
+        // Inicio en el PAP: se sale del PAP y se cierran sus apps.
+        if (e.keyCode == KeyEvent.KEYCODE_HOME) {
             if (e.action == KeyEvent.ACTION_UP) despues { Pap.cerrar(this, Ajustes(this)) }
             return true
         }
-        if (e.keyCode !in TECLAS_AJUSTES) return false
-        val nuestro = MainActivity.enInicio || delante == packageName || Pap.activo(Ajustes(this))
-        if (!nuestro) return false
-        if (e.action == KeyEvent.ACTION_UP) despues {
-            startActivity(Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(MainActivity.EXTRA_AJUSTES, true))
-        }
-        return true
+        return false
     }
 
     companion object {
         private const val TAG = "InicioTV"
         /** El servicio en marcha: el selector del PAP es una capa suya. */
         @Volatile var servicio: Teclas? = null
+
+        /**
+         * Enciende o apaga el filtro de teclas. Solo se enciende con el PAP en pantalla (FondoPap): con el filtro
+         * puesto, TODAS las teclas de todas las apps pasan antes por aquí, y mantener Volumen +/- dejaba de subir
+         * solo (1/12, en las TVs de esta casa; sin Stark TV iba bien).
+         */
+        fun filtrarTeclas(si: Boolean) {
+            val s = servicio ?: return
+            val info = s.serviceInfo ?: return
+            val f = android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            val nuevo = if (si) info.flags or f else info.flags and f.inv()
+            if (nuevo == info.flags) return
+            info.flags = nuevo
+            s.serviceInfo = info
+            Log.i(TAG, "filtro de teclas ${if (si) "encendido (PAP)" else "apagado"}")
+        }
 
         /**
          * Android apaga el servicio al actualizar la app. Si tenemos WRITE_SECURE_SETTINGS (concedido por adb),

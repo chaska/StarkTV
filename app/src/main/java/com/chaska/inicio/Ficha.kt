@@ -41,6 +41,10 @@ class Ficha(
     private val esPap = paquete == PAP
     /** Ficha especial «casa» (ajuste «Ocultar el dock»): enseña y esconde el resto del dock. */
     private val esCasa = paquete == CASA
+    /** Ficha especial que abre el selector de entrada de la TV (ajuste «Entrada en el dock»): ver [VentanaTv.cambiarFuente]. */
+    private val esEntrada = paquete == ENTRADA
+    /** Las tres fichas especiales son solo un icono, sin banner ni degradado de una app de verdad. */
+    private val esSoloIcono = esPap || esCasa || esEntrada
     private val ancho = ANCHOS[tam.coerceIn(0, 3)] * d * (if (esFav || esCasa) 0.66f else 1f)
     private val alto = ANCHOS[tam.coerceIn(0, 3)] * d * 9f / 16f
     /** El halo va en proporción a la ficha: en micro es pequeño, en grande más amplio (1 = tamaño mediano). */
@@ -55,12 +59,13 @@ class Ficha(
     private val rGiro = RectF(r).apply { inset(-3f * d, -3f * d) }
     private val camino = Path().apply { addRoundRect(r, radio, radio, Path.Direction.CW) }
 
-    val nombre: String = when { paquete == null -> "Favoritos"; esPap -> "PAP"; esCasa -> "Dock"; else -> Apps.nombre(ctx, paquete) }
-    private val banner: Drawable? = if (esPap || esCasa) null else paquete?.let { Apps.banner(ctx, it) }
-    private val icono: Drawable? = if (banner == null && !esPap && !esCasa) paquete?.let { Apps.icono(ctx, it) } else null
-    val color: Int = when { esFav -> 0xFFE0A949.toInt(); esPap -> 0xFF3A6FD8.toInt(); esCasa -> 0xFF2F86FF.toInt(); else -> colorMedio(banner ?: icono) }
-    /** Dibujo de las fichas que son solo un icono (PAP y casa). */
-    private val iconoPap: Drawable = ctx.getDrawable(when {
+    val nombre: String = when { paquete == null -> "Favoritos"; esPap -> "PAP"; esCasa -> "Dock"; esEntrada -> "Entrada"; else -> Apps.nombre(ctx, paquete) }
+    private val banner: Drawable? = if (esSoloIcono) null else paquete?.let { Apps.banner(ctx, it) }
+    private val icono: Drawable? = if (banner == null && !esSoloIcono) paquete?.let { Apps.icono(ctx, it) } else null
+    val color: Int = when { esFav -> 0xFFE0A949.toInt(); esPap -> 0xFF3A6FD8.toInt(); esCasa -> 0xFF2F86FF.toInt(); esEntrada -> 0xFF3AA1D8.toInt(); else -> colorMedio(banner ?: icono) }
+    /** Dibujo de las fichas que son solo un icono (PAP, casa y entrada): PAP y casa traen el suyo de siempre;
+     * entrada se dibuja a mano (Icono), como el resto de iconos de línea de la interfaz. */
+    private val iconoPap: Drawable = if (esEntrada) Icono(Icono.Tipo.TV, Color.WHITE, 48) else ctx.getDrawable(when {
         esCasa -> R.drawable.ic_casa
         com.chaska.inicio.pap.Pap.esPip(Ajustes(ctx).papReparto) -> R.drawable.ic_pip
         else -> R.drawable.ic_pap
@@ -181,15 +186,15 @@ class Ficha(
     private fun aplicarFoco() {
         val activo = isFocused || levantada
         estatico?.recycle(); estatico = null
-        // La casa y el PAP no crecen enteros: crece solo su dibujo (en onDraw), así el nombre no se mueve de la fila.
-        val soloIcono = (esPap || esCasa) && !levantada
+        // La casa, el PAP y la entrada no crecen enteros: crece solo su dibujo (en onDraw), así el nombre no se mueve de la fila.
+        val soloIcono = esSoloIcono && !levantada
         val s = if (levantada) 1.16f else if (activo && !soloIcono) 1.13f else 1f
         if (soloIcono) invalidate()
         animate()
             .scaleX(s).scaleY(s)
-            // La casa y el PAP son solo un icono: crecen en su sitio para no salirse de la línea del dock.
-            .translationY(if (levantada) -22f * d else if (activo && !esPap && !esCasa) -10f * d else 0f)
-            .rotationX(if (levantada) 9f else if (activo && !esPap && !esCasa) 5f else 0f)
+            // La casa, el PAP y la entrada son solo un icono: crecen en su sitio para no salirse de la línea del dock.
+            .translationY(if (levantada) -22f * d else if (activo && !esSoloIcono) -10f * d else 0f)
+            .rotationX(if (levantada) 9f else if (activo && !esSoloIcono) 5f else 0f)
             .rotationY(if (activo) -2.5f * inclinacionActual else 0f)
             .translationZ(if (activo) 12f * d else 0f)
             .setDuration(280)
@@ -197,9 +202,9 @@ class Ficha(
             .start()
         if (activo) {
             if (halo == null) halo = crearHalo()
-            // La casa y el PAP no dibujan la luz que gira: sin esto se repintaban 50 veces por segundo para nada
-            // (medido 02/11: 50 % de procesador con la casa seleccionada y el inicio quieto).
-            if (animado && !esPap && !esCasa) arrancar() else parar()
+            // La casa, el PAP y la entrada no dibujan la luz que gira: sin esto se repintaban 50 veces por segundo
+            // para nada (medido 02/11: 50 % de procesador con la casa seleccionada y el inicio quieto).
+            if (animado && !esSoloIcono) arrancar() else parar()
         } else {
             parar()
             halo?.recycle()
@@ -243,6 +248,23 @@ class Ficha(
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
         estatico?.recycle(); estatico = null
+        cuerpoCache?.recycle(); cuerpoCache = null
+    }
+
+    /**
+     * El recorte de esquinas (`clipPath`) de `cuerpo()` no se suaviza con aceleración por hardware en GPUs
+     * antiguas (Mali-470 de una Xiaomi, Android 9, visto el 28/11: esquinas en escalera). `cuerpo()` no cambia
+     * en la vida de la ficha (icono, color y texto son fijos), así que se pinta UNA vez en un bitmap por software
+     * (ahí el recorte siempre sale suave) y luego solo se copia.
+     */
+    private var cuerpoCache: Bitmap? = null
+    private fun cuerpoBitmap(): Bitmap? {
+        cuerpoCache?.let { return it }
+        if (width <= 0 || height <= 0) return null
+        val b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        cuerpo(Canvas(b))
+        cuerpoCache = b
+        return b
     }
 
     private fun pintarEstatico(): Bitmap? {
@@ -260,8 +282,8 @@ class Ficha(
 
     override fun onDraw(c: Canvas) {
         val activo = isFocused || levantada
-        if (esPap || esCasa) {
-            // Solo el dibujo, tan grande como la ficha; el nombre («PAP», «Dock») va debajo si está activado.
+        if (esSoloIcono) {
+            // Solo el dibujo, tan grande como la ficha; el nombre («PAP», «Dock», «Entrada») va debajo si está activado.
             // Seleccionado, el dibujo crece un 15 % hacia arriba desde la base de la fila.
             val h = alto * if (activo) 1.15f else 1f
             val an = h * iconoPap.intrinsicWidth / iconoPap.intrinsicHeight.coerceAtLeast(1)
@@ -287,7 +309,7 @@ class Ficha(
         if (activo) halo?.let { c.drawBitmap(it, 0f, 0f, null) }
         if (conReflejo) reflejo(c)
         c.drawRoundRect(r, radio, radio, pSombra)
-        cuerpo(c)
+        cuerpoBitmap()?.let { c.drawBitmap(it, 0f, 0f, pEstatico) } ?: cuerpo(c)
         if (!activo) c.drawPath(camino, pApagado)
         c.drawRoundRect(r, radio, radio, if (activo) pBordeFoco else pBorde)
         if (activo && animado) { giro(c); destello(c) }
@@ -340,7 +362,7 @@ class Ficha(
         val capa = c.saveLayer(0f, kotlin.math.floor(arriba), width.toFloat(), kotlin.math.ceil(abajo), null)
         c.save()
         c.scale(1f, -1f, 0f, (r.bottom + arriba) / 2f)
-        cuerpo(c)
+        cuerpoBitmap()?.let { c.drawBitmap(it, 0f, 0f, pEstatico) } ?: cuerpo(c)
         c.restore()
         c.drawRect(0f, arriba - 2f, width.toFloat(), abajo + 2f, pDesvanecer)
         c.restoreToCount(capa)
@@ -369,6 +391,7 @@ class Ficha(
         private const val NITIDEZ = 1.13f            // la misma escala que la ficha enfocada (aplicarFoco)
         const val PAP = "stark:pap"
         const val CASA = "stark:casa"
+        const val ENTRADA = "stark:entrada"
         val ANCHOS = floatArrayOf(112f, 144f, 176f, 208f)
         /** Margen interno de la ficha (dp) para el halo: en proporción a su tamaño (26 en la mediana). */
         fun margen(tam: Int) = 26f * ANCHOS[tam.coerceIn(0, 3)] / 176f

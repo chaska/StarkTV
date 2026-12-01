@@ -5,9 +5,12 @@ import com.chaska.inicio.*
 import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.graphics.Point
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.WindowManager
 
 /**
  * PAP: dos cosas a la vez, cada una en su parte de la pantalla (app o fuente de TV).
@@ -27,6 +30,19 @@ object Pap {
 
     /** 4-7: PIP. La parte 1 a pantalla completa y la 2 en una ventana pequeña en la esquina. */
     fun esPip(reparto: Int) = reparto >= 4
+
+    /**
+     * Tamaño de la pantalla de verdad (sin barras). `maximumWindowMetrics` es de Android 11 (API 30);
+     * en Android 9 (una Xiaomi, 28/11: petaba al abrir el PAP) se usa el método clásico de siempre.
+     */
+    @Suppress("DEPRECATION")
+    private fun limitesPantalla(ctx: Context): Rect {
+        val wm = ctx.getSystemService(WindowManager::class.java)
+        if (Build.VERSION.SDK_INT >= 30) return wm.maximumWindowMetrics.bounds
+        val p = Point()
+        wm.defaultDisplay.getRealSize(p)
+        return Rect(0, 0, p.x, p.y)
+    }
 
     /** Lo que se puede poner en una parte: las fuentes de TV, YouTube (web) y las apps que no están ocultas en el dock. */
     fun opciones(ctx: Context): List<Pair<String, String>> {
@@ -48,13 +64,13 @@ object Pap {
      */
     fun ventanaTv(ctx: Context, parte: Rect, n: Int): Rect {
         if (parte.left <= 4 && parte.top <= 4) return parte
-        val m = ctx.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        val m = limitesPantalla(ctx)
         return Rect(n - 1, 0, m.width(), m.height())                 // 1 px de diferencia si hay TV en las dos
     }
 
     /** Límites de la parte 1 (izquierda o arriba) y la parte 2 según el reparto. */
     fun limites(ctx: Context, reparto: Int): Pair<Rect, Rect> {
-        val m = ctx.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        val m = limitesPantalla(ctx)
         val w = m.width(); val h = m.height()
         return when (reparto) {
             1 -> Rect(0, 0, w * 7 / 10, h) to Rect(w * 7 / 10, 0, w, h)
@@ -89,8 +105,9 @@ object Pap {
 
     /** Cambio de Android que hace que una app vea su ventana como la pantalla (tamaño máximo, Display). */
     private const val ENCERRAR = "ALWAYS_SANDBOX_DISPLAY_APIS"
-    /** Apagado (02/11): en prueba por si impedía dos vídeos a la vez en el PAP. */
-    private const val ENCERRAR_ACTIVO = false
+    /** Se apagó el 02/11 por si impedía dos vídeos a la vez en la Thomson (no era por esto). Reactivado el 27/11:
+     * en una Xiaomi (MediaTek) hacía falta de verdad, si no Jellyfin se dibuja a pantalla completa por detrás. */
+    private const val ENCERRAR_ACTIVO = true
 
     /**
      * Una app en una parte del PAP pregunta a Android el tamaño de la pantalla y le dice el de la TV entera

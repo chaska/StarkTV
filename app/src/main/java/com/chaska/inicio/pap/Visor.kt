@@ -118,8 +118,10 @@ class FondoPap : Activity() {
         super.onDestroy()
     }
 
-    override fun onStart() { super.onStart(); visible = true }
-    override fun onStop() { visible = false; super.onStop() }
+    // El filtro de teclas del servicio Teclas solo mientras el PAP está en pantalla: el selector del PAP no tiene
+    // foco y sus teclas llegan por ahí. Fuera del PAP, ninguna tecla pasa por Stark TV (1/12).
+    override fun onStart() { super.onStart(); visible = true; Teclas.filtrarTeclas(true) }
+    override fun onStop() { visible = false; Teclas.filtrarTeclas(false); super.onStop() }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean =
         if (keyCode == KeyEvent.KEYCODE_BACK) true else super.onKeyDown(keyCode, event)

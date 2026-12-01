@@ -151,6 +151,10 @@ class Interruptor(ctx: Context, encendido: Boolean) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = resources.displayMetrics.density
 
+    // Con aceleración por hardware, el `setShadowLayer` de este dibujo sale brusco en GPUs antiguas
+    // (Mali-470 de una Xiaomi, Android 9, visto el 28/11); es una vista diminuta, de sobra para pintarla por software.
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((34 * d).toInt(), (18 * d).toInt())
 
     override fun onDraw(c: Canvas) {
@@ -174,6 +178,9 @@ class Barra(ctx: Context, private val sel: Int, valor: Int) : View(ctx) {
         set(v) { field = v; invalidate() }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = resources.displayMetrics.density
+
+    // Mismo motivo que en Interruptor: el halo de `setShadowLayer` sale brusco en GPUs antiguas.
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((90 * d).toInt(), (10 * d).toInt())
 

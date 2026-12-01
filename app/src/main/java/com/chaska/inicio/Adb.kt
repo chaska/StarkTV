@@ -29,7 +29,8 @@ object Adb {
     private val rePaquete = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
     /** Caracteres que usan nuestras órdenes; con cualquier otro (| & $ ` > ' " salto de línea…) no se ejecuta. */
     // Con «/»: lo necesita instalar la actualización (Actualizar.kt), una ruta propia de la app, no de fuera.
-    private val reOrden = Regex("^[A-Za-z0-9 ./;=-]+$")
+    // El «_» ya estaba (PLAY_AUDIO, ALWAYS_SANDBOX_DISPLAY_APIS…): al añadir «/» se borró sin querer (27/11).
+    private val reOrden = Regex("^[A-Za-z0-9 ./_;=-]+$")
     /** Órdenes fijas que llevan algún carácter de fuera de la lista (una ruta): se aceptan tal cual, sin nada más. */
     const val PROC_STAT = "head -n 1 /proc/stat"
     private val FIJAS = setOf(PROC_STAT)
@@ -37,7 +38,7 @@ object Adb {
     /** Ejecuta una orden de shell; null si no hay conexión o si la orden trae algo raro. Bloquea: no llamar en el hilo principal. */
     @Synchronized
     fun shell(ctx: Context, orden: String): String? = if (orden !in FIJAS && !reOrden.matches(orden)) {
-        Log.w(TAG, "adb: orden rechazada por caracteres no permitidos")
+        Log.w(TAG, "adb: orden rechazada por caracteres no permitidos: $orden")
         null
     } else try {
         val d = conexion ?: abrir(ctx).also { conexion = it }

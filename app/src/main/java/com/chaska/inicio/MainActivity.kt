@@ -3,7 +3,6 @@ package com.chaska.inicio
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
-import android.app.role.RoleManager
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -11,6 +10,7 @@ import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
@@ -65,8 +65,6 @@ class MainActivity : Activity() {
     private var dialogo: Dialog? = null
     /** Interruptor «Launcher por defecto» de Ajustes, para ponerlo al día al volver de los ajustes del sistema. */
     private var swPorDefecto: Interruptor? = null
-    /** Si ya se tenía el rol de inicio en el último `onStart` (para notar cuándo se acaba de conceder). */
-    private var eraPorDefecto = false
     private var moviendo: Ficha? = null
     private var firma = ""
     private var textoTiempo: String? = null
@@ -121,13 +119,7 @@ class MainActivity : Activity() {
         Sobran.repasar(this)                               // «Apps que sobran»: como mucho cada 10 minutos
         // Se ha vuelto al inicio con el PAP a medias (otra tecla, otra app): se cierra del todo para que no siga sonando.
         if (aj.papActivo && !com.chaska.inicio.pap.FondoPap.visible) com.chaska.inicio.pap.Pap.cerrar(this, aj, irAlInicio = false)
-        val yaEsDefecto = esPorDefecto()
-        // Se acaba de conceder el rol de inicio: en algunas TVs (las de «Google TV», con su launcher nuevo,
-        // 27/11) eso no basta, porque su propio inicio se cuela igual al pulsar el botón. Hay que desactivarlo
-        // por adb; sin conexión no se puede, pero el rol ya queda pedido y se reintenta al volver a arrancar.
-        if (yaEsDefecto && !eraPorDefecto) Adb.enSegundoPlano(this, OTROS_INICIOS.joinToString("; ") { "pm disable-user --user 0 $it" })
-        eraPorDefecto = yaEsDefecto
-        swPorDefecto?.encendido = yaEsDefecto
+        swPorDefecto?.encendido = esPorDefecto()
         aplicar()
         fondo.mostrar(aj.fondo)
         pintarCarrusel()
@@ -225,7 +217,28 @@ class MainActivity : Activity() {
             if (aj.dockOculto && dockAbierto && e.action == KeyEvent.ACTION_UP) alternarDock()
             return true
         }
+        // Tuerca y estrella del mando, solo aquí dentro (antes las cogía el servicio Teclas para toda la TV).
+        // Si la TV se queda la tecla antes (la tuerca en las Xiaomi va a sus Ajustes), no llega y no pasa nada.
+        if (e.keyCode in Teclas.TECLAS_AJUSTES) {
+            if (e.action == KeyEvent.ACTION_UP) { dialogo?.dismiss(); abrirAjustes() }
+            return true
+        }
+        if (e.keyCode in Teclas.TECLAS_ESTRELLA) {
+            if (e.action == KeyEvent.ACTION_UP) { dialogo?.dismiss(); abrirFavoritos() }
+            return true
+        }
+        // Botón «Fuente»/INPUT del mando: en algunas Xiaomi de esta casa deja de abrir el selector de la TV
+        // en cuanto Stark TV es el inicio (28/11, sin arreglo encontrado por fuera), así que ponemos el nuestro.
+        if (e.keyCode == KeyEvent.KEYCODE_TV_INPUT) {
+            if (e.action == KeyEvent.ACTION_UP) abrirSelectorEntrada()
+            return true
+        }
         return super.dispatchKeyEvent(e)
+    }
+
+    private fun abrirSelectorEntrada() {
+        val nombres = VentanaTv.nombresFuentes(this)
+        elegir("Entrada de la TV", nombres) { i -> VentanaTv.cambiarFuente(this, i) }
     }
 
     // ---------- Construcción ----------
@@ -626,7 +639,7 @@ class MainActivity : Activity() {
         version.visibility = if (aj.verVersion) View.VISIBLE else View.GONE
     }
 
-    private fun firmaActual() = listOf(lista.orden(), lista.favoritas(), aj.tamano, aj.nombres, aj.reflejo, aj.animaciones, aj.dock, aj.papDock, aj.favoritosDock, aj.dockOculto).toString()
+    private fun firmaActual() = listOf(lista.orden(), lista.favoritas(), aj.tamano, aj.nombres, aj.reflejo, aj.animaciones, aj.dock, aj.papDock, aj.entradaDock, aj.favoritosDock, aj.dockOculto).toString()
 
     /** Rehace el dock solo si algo cambió (orden, favoritas, tamaño…): volver al inicio es instantáneo. */
     private fun pintarCarrusel(forzar: Boolean = false) {
@@ -658,6 +671,7 @@ class MainActivity : Activity() {
             setOnLongClickListener { elegirPosicionDock(); true }
         })
         if (aj.papDock) anadir(nuevaFicha(Ficha.PAP).apply { setOnClickListener { Pap.empezar(this@MainActivity) } })
+        if (aj.entradaDock) anadir(nuevaFicha(Ficha.ENTRADA).apply { setOnClickListener { abrirSelectorEntrada() } })
         for (p in orden) {
             val f = nuevaFicha(p)
             f.esFavorita = p in favs
@@ -696,23 +710,18 @@ class MainActivity : Activity() {
     }
 
     /**
-     * OK en la MiniTV: abre la app de TV de la tele (Live TV o la que tenga esa marca) en lo mismo que se ve aquí,
-     * pidiéndole a Android «ver este canal». Antes se abría Live TV sin canal y se quedaba pidiendo la lista.
-     * La MiniTV suelta antes el sintonizador. Si ninguna app sabe abrir el canal, se abre la de TV de la tele.
+     * OK en la MiniTV: pasa a pantalla completa con el propio visor de Stark TV (VentanaTv.cambiarFuente),
+     * en la misma fuente que ya se ve aquí. Antes abría la app de TV de la tele pidiéndole «ver este canal»:
+     * en la Xiaomi MSSP3 (1/12) tardaba casi un minuto en HDMI porque esa app reaplica uno a uno decenas de
+     * ajustes de imagen cada vez; con nuestro propio visor se ve al momento, igual que ya se ve aquí mismo.
      */
     private fun abrirTdt() {
-        val uri = ventana.queSeVe()
         ventana.apagar()
-        if (uri != null) {
-            // Con el tipo «canal» (el estándar de Android TV): sin él, la app de TV no responde (visto en la Thomson).
-            val ver = Intent(Intent.ACTION_VIEW).setDataAndType(uri, android.media.tv.TvContract.Channels.CONTENT_ITEM_TYPE)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (ver.resolveActivity(packageManager) != null) try {
-                startActivity(ver, Pap.pantallaCompleta()); return
-            } catch (e: Exception) { android.util.Log.w("InicioTV", "no se pudo abrir el canal $uri: $e") }
-        }
-        val tdt = VentanaTv.APPS_TV.firstOrNull { Apps.intentDe(this, it) != null }
-        if (tdt != null) abrir(tdt) else { avisar("No encuentro la app de TV de la tele"); if (aj.tvVentana) ventana.encender() }
+        // Un respiro antes de abrir el visor grande: si se pide la misma entrada (o la antena) con la sesión
+        // de la MiniTV todavía soltándose, Android sigue pensando que la tiene Stark TV (no el visor nuevo) y
+        // la tecla de Ajustes se va al dock en vez de a la entrada (visto el 1/12 en la Xiaomi MSSP3).
+        val fuente = aj.tvFuente
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ VentanaTv.cambiarFuente(this, fuente) }, 200)
     }
 
     private fun avisar(t: String) {
@@ -785,7 +794,7 @@ class MainActivity : Activity() {
         val i = fila.indexOfChild(f)
         val j = i + dx
         // Favoritos (y la ficha PAP si está) van fijas al principio.
-        val fijas = (if (aj.dockOculto) 1 else 0) + (if (aj.favoritosDock) 1 else 0) + (if (aj.papDock) 1 else 0)
+        val fijas = (if (aj.dockOculto) 1 else 0) + (if (aj.favoritosDock) 1 else 0) + (if (aj.papDock) 1 else 0) + (if (aj.entradaDock) 1 else 0)
         if (j < fijas || j >= fila.childCount) return
         // La primera ficha no lleva margen y las demás sí: se cambia de sitio y se le pasa el margen a quien toque.
         val lpI = f.layoutParams as LinearLayout.LayoutParams
@@ -809,7 +818,7 @@ class MainActivity : Activity() {
         f.levantada = false
         fichas().forEach { it.animate().alpha(1f).setDuration(200).start() }
         aviso.visibility = View.GONE
-        lista.guardarOrden(fichas().mapNotNull { it.paquete }.filter { it != Ficha.PAP && it != Ficha.CASA })
+        lista.guardarOrden(fichas().mapNotNull { it.paquete }.filter { it != Ficha.PAP && it != Ficha.CASA && it != Ficha.ENTRADA })
         firma = firmaActual()
     }
 
@@ -1028,6 +1037,7 @@ class MainActivity : Activity() {
         else opciones("tamano", "Tamaño de fichas", Ajustes.TAMANOS, aj.tamano) { i -> aj.tamano = i; pintarCarrusel(true) }
         interruptor("titulo", "Título del dock", aj.tituloDock) { aj.tituloDock = it; aplicar() }
         interruptor("favdock", "Favoritos en el dock", aj.favoritosDock) { aj.favoritosDock = it; pintarCarrusel(true) }
+        interruptor("entradadock", "Entrada en el dock (TDT, HDMI, AV)", aj.entradaDock) { aj.entradaDock = it; pintarCarrusel(true) }
         interruptor("dockoculto", "Ocultar el dock (con la casa)", aj.dockOculto) {
             aj.dockOculto = it; dockAbierto = false; pintarCarrusel(true)
         }
@@ -1195,38 +1205,27 @@ class MainActivity : Activity() {
         (foco ?: pestanas.getChildAt(0))?.requestFocus()
     }
 
-    private fun esPorDefecto() = getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_HOME) == true
-
     /**
-     * El inicio propio de la TV que, en algunos modelos, se cuela por delante al pulsar el botón aunque Stark TV
-     * ya tenga el rol de inicio: el clásico de Android TV y el nuevo de «Google TV» (con filas de recomendaciones,
-     * visto el 27/11 en una TCL). Se amplía según se prueben más TVs (lo siguiente, dos Xiaomi de esta casa).
+     * «Launcher por defecto» de Stark TV (1/12): el launcher de la tele YA NO se desactiva. Si se desactiva se
+     * pierde lo que depende de él (en las Xiaomi, INPUT abre a la fuerza su panel de entradas; y desactivarlo y
+     * reactivarlo muchas veces lo dejó roto hasta resetear la tele). En su lugar, cada vez que la tele abre su
+     * propio inicio (botón Inicio, al encender), el servicio Teclas pone Stark TV delante (Teclas.onAccessibilityEvent),
+     * mirando solo qué pantalla sale, sin coger ninguna tecla. Se ve el launcher de la tele un instante.
      */
+    private fun esPorDefecto() = aj.tomarInicio
+
+    /** Launchers de origen conocidos. Stark TV ya no los desactiva; solo los reactiva si una versión vieja lo hizo. */
     private val OTROS_INICIOS = listOf("com.google.android.tvlauncher", "com.google.android.apps.tv.launcherx")
 
-    /**
-     * Encender: Android pregunta si usar Stark TV como inicio; si eso no basta en esta TV, `onStart` lo remata
-     * desactivando el inicio propio de la TV por adb en cuanto se concede el rol.
-     * Apagar: se reactiva por adb el inicio propio que se hubiera desactivado, para que vuelva a ponerse él solo.
-     * Sin adb, o si no había ninguno que devolver (otra marca no vista todavía), la pantalla para elegir el inicio.
-     */
     private fun cambiarPorDefecto(serlo: Boolean) {
-        if (serlo) {
-            try {
-                startActivityForResult(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME), 7)
-            } catch (e: Exception) { abrirElegirInicio() }
-            return
-        }
+        aj.tomarInicio = serlo
+        swPorDefecto?.encendido = serlo
         val desactivados = OTROS_INICIOS.filter { p -> try { !packageManager.getApplicationInfo(p, 0).enabled } catch (e: Exception) { false } }
-        if (desactivados.isEmpty()) { abrirElegirInicio(); return }
-        if (!Adb.conectado) { avisar("Conecta «Permisos avanzados (adb)» para devolver el inicio de la TV"); return }
-        avisar("Devolviendo el inicio de la TV…")
-        Adb.enSegundoPlano(this, desactivados.joinToString("; ") { "pm enable $it" })
-    }
-
-    private fun abrirElegirInicio() {
-        try { startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        catch (e: Exception) { avisar("Esta TV no deja elegir el inicio") }
+        if (desactivados.isNotEmpty()) {
+            if (Adb.conectado) Adb.enSegundoPlano(this, desactivados.joinToString("; ") { "pm enable $it" })
+            else avisar("Conecta «Permisos avanzados (adb)» para devolver el launcher de la tele")
+        }
+        if (serlo && Teclas.servicio == null) avisar("Conecta «Permisos avanzados (adb)»: hace falta para salir al pulsar Inicio")
     }
 
     /** El dibujo a [alto] dp de alto sin deformarlo. */
@@ -1397,7 +1396,9 @@ class MainActivity : Activity() {
         val fondos = CatalogoFondos.todos(this)
         val ops = mutableListOf("Sin fondo")
         ops += fondos.map { it.nombre }        // solo el nombre: sin «Imagen ·» ni la extensión
-        if (!Environment.isExternalStorageManager()) ops += "Sin permiso para leer /sdcard/Fondos (ver README)"
+        // Environment.isExternalStorageManager() es de Android 11 (API 30): en Android 9/10 ni existe el
+        // método (petaba, 28/11) ni hace falta pedirlo así, el permiso de siempre basta.
+        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) ops += "Sin permiso para leer /sdcard/Fondos (ver README)"
         elegir("Fondo", ops) { i ->
             val clave = when {
                 i == 0 -> ""

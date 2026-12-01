@@ -41,6 +41,11 @@ class Ajustes(ctx: Context) {
     var papActivo by booleano("pap_activo", false)
     var papBoton by booleano("pap_boton", true)
     var papDock by booleano("pap_dock", false)
+    /** «Launcher por defecto»: Stark TV se pone delante cada vez que la tele abre su propio inicio (1/12). */
+    var tomarInicio by booleano("tomar_inicio", false)
+    /** Ficha «Entrada» en el dock (TDT, HDMI, AV): hace falta en TVs donde el botón INPUT del mando
+     * no llega a ninguna app (Android se lo queda antes, visto el 1/12 en las Xiaomi y la TCL de esta casa). */
+    var entradaDock by booleano("entrada_dock", false)
     var papParte by entero("pap_parte", 1)
     var papAviso by entero("pap_aviso", 5)       // segundos del aviso al empezar: 0, 3 o 5       // parte que se maneja (1 o 2)
     var papSonido by entero("pap_sonido", 0)     // 0 la que manejas, 1 parte 1, 2 parte 2, 3 las dos

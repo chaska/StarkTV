@@ -28,9 +28,6 @@ object Encendido {
     const val TV = "tv:antena"
 
     private val h = Handler(Looper.getMainLooper())
-    /** En el último minuto del temporizador: OK lo cancela. */
-    @Volatile var avisando = false
-        private set
 
     // ---------- Temporizador de apagado ----------
 
@@ -52,16 +49,17 @@ object Encendido {
         else -> "${m / 60} h ${m % 60} min"
     }
 
+    // Antes OK cancelaba el apagado desde cualquier app, pero eso obligaba a filtrar todas las teclas de la TV
+    // (y rompía el mando, 1/12). Ahora se quita en Ajustes › Encendido.
     private val aviso = Runnable {
         val s = Teclas.servicio ?: return@Runnable
-        avisando = true
-        Toast.makeText(s, "La TV se apaga en 1 minuto · pulsa OK para seguir viendo", Toast.LENGTH_LONG).show()
-        h.postDelayed({ if (avisando) Toast.makeText(s, "La TV se apaga en 1 minuto · pulsa OK para seguir viendo", Toast.LENGTH_LONG).show() }, 4000)
+        val texto = "La TV se apaga en 1 minuto · para seguir viendo, quita el temporizador en Ajustes › Encendido"
+        Toast.makeText(s, texto, Toast.LENGTH_LONG).show()
+        h.postDelayed({ Toast.makeText(s, texto, Toast.LENGTH_LONG).show() }, 4000)
     }
 
     private val apagar = Runnable {
         val s = Teclas.servicio ?: return@Runnable
-        avisando = false
         Ajustes(s).p.edit().putLong(K_FIN, 0).apply()
         // Bloquear pantalla = reposo en Android TV (como el botón de encendido). Si la TV no lo hace, por adb.
         val ok = s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
@@ -74,19 +72,12 @@ object Encendido {
 
     /** Programa (o reprograma tras reiniciar Stark TV) el aviso y el apagado. */
     fun armar(ctx: Context) {
-        h.removeCallbacks(aviso); h.removeCallbacks(apagar); avisando = false
+        h.removeCallbacks(aviso); h.removeCallbacks(apagar)
         val fin = Ajustes(ctx).p.getLong(K_FIN, 0)
         val falta = fin - System.currentTimeMillis()
         if (fin == 0L || falta <= 0) return
         if (falta > 60_000) h.postDelayed(aviso, falta - 60_000) else h.post(aviso)
         h.postDelayed(apagar, falta)
-    }
-
-    /** OK en el último minuto: se sigue viendo (el temporizador se quita). */
-    fun seguirViendo(ctx: Context) {
-        Ajustes(ctx).p.edit().putLong(K_FIN, 0).putInt(K_MIN, 0).apply()
-        armar(ctx)
-        Toast.makeText(ctx, "Apagado cancelado", Toast.LENGTH_SHORT).show()
     }
 
     // ---------- Volumen máximo de noche ----------

@@ -11,10 +11,10 @@ android {
 
     defaultConfig {
         applicationId = "com.chaska.inicio"
-        minSdk = 30
+        minSdk = 28
         targetSdk = 34
-        versionCode = 67
-        versionName = "0.9.42"
+        versionCode = 77
+        versionName = "0.9.52"
     }
 
     // Firma propia: si existe keystore.properties en la raíz (NUNCA va a GitHub, está en .gitignore),
