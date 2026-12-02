@@ -43,7 +43,17 @@ object Sobran {
         "mitv.service",
         "com.google.android.tvlauncher",
         "com.google.android.apps.tv.launcherx",
+        // Atienden teclas del mando (GLOBAL_BUTTON) en las MediaTek: Netflix y teclas rápidas (MSSP3, 1/12).
+        "com.mstar.netflixobserver",
+        "com.mediatek.hotkey.dispatcher",
     )
+
+    /** Apps que reciben teclas del mando que Android reparte a todo el sistema: tampoco se tocan, en ninguna TV. */
+    private fun atiendenTeclas(ctx: Context): Set<String> = try {
+        ctx.packageManager.queryBroadcastReceivers(android.content.Intent("android.intent.action.GLOBAL_BUTTON"),
+            android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS)
+            .map { it.activityInfo.packageName }.toSet()
+    } catch (e: Exception) { emptySet() }
 
     private fun lista(ctx: Context): List<Paquete> = cache ?: try {
         val j = JSONObject(ctx.assets.open("sobran.json").bufferedReader().use { it.readText() })
@@ -80,7 +90,8 @@ object Sobran {
             val hay = paquetes(todas)
             val off = paquetes(apagadas)
             val pm = app.packageManager
-            val res = lista(app).filter { it.paquete in hay }
+            val teclas = atiendenTeclas(app)
+            val res = lista(app).filter { it.paquete in hay && it.paquete !in teclas }
                 // Las que se abren desde el inicio son apps del usuario (YouTube, Netflix…): nunca salen aquí.
                 .filter { pm.getLeanbackLaunchIntentForPackage(it.paquete) == null && pm.getLaunchIntentForPackage(it.paquete) == null }
                 .map { Candidata(it, nombre(app, it.paquete), it.paquete in off) }

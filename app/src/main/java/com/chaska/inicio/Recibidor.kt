@@ -125,7 +125,7 @@ class Recibidor(private val ctx: Context, private val actual: () -> String, priv
             "POST /subir" -> subir(ent, sal, q["nombre"], largo)
             "POST /poner" -> conNombre(sal, q["nombre"]) { f -> avisar(Evento.Poner(clave(f))); "ok" }
             "POST /borrar" -> conNombre(sal, q["nombre"]) { f ->
-                val k = clave(f); f.deleteRecursively(); avisar(Evento.Borrado(k)); "ok"
+                val k = clave(f); f.deleteRecursively(); CatalogoFondos.borrarCopia(f.name); avisar(Evento.Borrado(k)); "ok"
             }
             "POST /renombrar" -> renombrar(sal, q["nombre"], q["nuevo"])
             else -> responder(sal, 404, "text/plain", "No existe")
@@ -208,6 +208,7 @@ class Recibidor(private val ctx: Context, private val actual: () -> String, priv
         if (destino.exists()) return responder(sal, 409, "text/plain; charset=utf-8", "Ya hay uno con ese nombre")
         val antes = clave(f)
         if (!f.renameTo(destino)) return responder(sal, 400, "text/plain; charset=utf-8", "No se pudo renombrar")
+        CatalogoFondos.renombrarCopia(f.name, destino.name)
         avisar(Evento.Renombrado(antes, clave(destino)))
         responder(sal, 200, "text/plain", destino.name)
     }
@@ -234,6 +235,7 @@ class Recibidor(private val ctx: Context, private val actual: () -> String, priv
                 File(carpeta(), nombreFinal).also { it.delete(); if (!tmp.renameTo(it)) throw IllegalStateException("No se pudo guardar") }
             }
             tmp.delete()
+            CatalogoFondos.guardarCopia(final)   // copia en /sdcard/Fondos: sobrevive a desinstalar Stark TV
             avisar(Evento.Recibido(final.name))
             responder(sal, 200, "text/plain", final.name)
         } catch (e: Exception) {

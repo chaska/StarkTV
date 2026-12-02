@@ -47,9 +47,14 @@ class Teclas : AccessibilityService() {
      */
     private fun esInicioDeLaTele(paquete: String, clase: String?): Boolean {
         if (paquete == packageName) return false
-        val inicios = try {
-            packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
-        } catch (e: Exception) { return false }
+        // La app de Ajustes de la tele también se anuncia como inicio «de reserva»: no es el launcher (2/12, TCL:
+        // al pulsar Ajustes, Stark TV se ponía delante y echaba de los ajustes).
+        if (paquete in NO_SON_INICIO) return false
+        val casa = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val inicios = try { packageManager.queryIntentActivities(casa, 0) } catch (e: Exception) { return false }
+        // El que Android abre de verdad al pulsar Inicio; si es Stark TV o el selector, vale cualquiera de la lista.
+        val elegido = try { packageManager.resolveActivity(casa, 0)?.activityInfo?.packageName } catch (e: Exception) { null }
+        if (elegido != null && elegido != packageName && elegido != "android" && elegido != paquete) return false
         val suyo = inicios.firstOrNull { it.activityInfo.packageName == paquete } ?: return false
         // Con el mando, cuando el launcher ya estaba abierto el aviso no siempre trae el nombre de su pantalla
         // (llega una vista o nada). Vale todo lo de su paquete salvo otra pantalla suya (panel de INPUT, avisos…).
@@ -152,6 +157,9 @@ class Teclas : AccessibilityService() {
     }
 
     companion object {
+        /** Apps que se declaran inicio de reserva pero son los ajustes del sistema. */
+        private val NO_SON_INICIO = setOf("com.android.tv.settings", "com.android.settings")
+
         private const val TAG = "InicioTV"
         /** El servicio en marcha: el selector del PAP es una capa suya. */
         @Volatile var servicio: Teclas? = null

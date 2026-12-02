@@ -79,6 +79,9 @@ object Adb {
         "settings put global hidden_api_policy 1",
         "wm set-ignore-orientation-request true",
         "appops set ${ctx.packageName} MANAGE_EXTERNAL_STORAGE allow",
+        // TCL bloquea el arranque automático de apps (TclAppBoot): sin este permiso, tras actualizar Stark TV su
+        // servicio no vuelve y Inicio se queda en el launcher de la tele (2/12). En otras TVs la orden no existe.
+        "appops set ${ctx.packageName} APP_AUTO_START allow",
         "pm grant ${ctx.packageName} android.permission.WRITE_SECURE_SETTINGS",
     ) + Sobran.ordenesArranque(Ajustes(ctx))      // «Apps que sobran» elegidas: algunas TVs las reactivan al encender
     ).joinToString("; ")) { r -> Log.i(TAG, "ajustes repuestos: ${r != null}") }

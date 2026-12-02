@@ -87,6 +87,15 @@
                 android:resource="@xml/teclas" />
         </service>
 
+        <!-- Tras actualizar Stark TV, vuelve a encender el servicio Teclas (Android lo para al actualizar). -->
+        <receiver
+            android:name=".Actualizado"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Fondo negro del PAP, a pantalla completa debajo de las dos partes. -->
         <activity
             android:name=".pap.FondoPap"

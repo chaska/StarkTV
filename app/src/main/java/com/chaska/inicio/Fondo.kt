@@ -61,6 +61,29 @@ object CatalogoFondos {
     /** Carpeta privada de los fondos recibidos (Recibidor). */
     fun recibidos(ctx: Context) = File(ctx.filesDir, "fondos")
 
+    /**
+     * Copia en /sdcard/Fondos de las imágenes y vídeos recibidos: la carpeta privada se borra al desinstalar Stark TV
+     * y con ella los fondos (2/12, TCL). Los HTML no se copian: desde /sdcard no se abren (cualquier app escribe ahí).
+     */
+    private fun copiaPublica(nombre: String) = File(File(Environment.getExternalStorageDirectory(), "Fondos"), nombre)
+
+    fun guardarCopia(f: File) {
+        val tipo = tipoDe(f.name) ?: return
+        if (!f.isFile || tipo == OpcionFondo.Tipo.HTML) return
+        try {
+            val c = copiaPublica(f.name)
+            if (c.isFile && c.length() == f.length()) return
+            c.parentFile?.mkdirs()
+            f.copyTo(c, overwrite = true)
+        } catch (e: Exception) { /* sin permiso para /sdcard: el fondo sigue en la carpeta privada */ }
+    }
+
+    fun borrarCopia(nombre: String) { try { copiaPublica(nombre).delete() } catch (e: Exception) {} }
+
+    fun renombrarCopia(antes: String, ahora: String) {
+        try { val c = copiaPublica(antes); if (c.isFile) c.renameTo(copiaPublica(ahora)) } catch (e: Exception) {}
+    }
+
     /** ¿Se puede abrir este HTML? Solo los de la app y los recibidos (revisados al llegar). */
     fun htmlPermitido(ctx: Context, clave: String): Boolean {
         if (clave.startsWith("asset:")) return true
@@ -83,9 +106,13 @@ object CatalogoFondos {
         // Primero los recibidos desde el móvil o el PC (Ajustes › Fondo › Recibir fondos), ya revisados y limpios.
         // De /sdcard, Descargas y USB solo imágenes y vídeos: un HTML de ahí no se ha revisado y podría ser de cualquiera.
         val recibidos = recibidos(ctx)
+        // Los recibidos antes de la 0.9.54 aún no tienen su copia en /sdcard/Fondos; y la copia no sale repetida.
+        val propios = recibidos.listFiles().orEmpty().onEach { guardarCopia(it) }.map { it.name }.toSet()
+        val publica = copiaPublica("x").parentFile
         for (dir in listOf(recibidos) + carpetas()) {
             val deConfianza = dir == recibidos
             dir.listFiles()?.sortedBy { it.name.lowercase() }?.forEach { f ->
+                if (dir == publica && f.name in propios) return@forEach
                 // Una copia de un fondo que ya trae la app no sale dos veces: ni castillo.webp en Descargas ni
                 // «Santa_s-day.webp» (el mismo Santa's Day con otro nombre). Se comparan solo letras y números.
                 if (f.isFile && !f.name.startsWith(".") && !yaIncluido(f.name)) {
