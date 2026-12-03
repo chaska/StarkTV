@@ -60,7 +60,8 @@ object Actualizar {
     /** Descarga el APK a la carpeta propia de la app y lo instala; [progreso] va contando los pasos. */
     fun descargar(ctx: Context, nueva: Nueva, progreso: (String) -> Unit) {
         val app = ctx.applicationContext
-        if (!Adb.conectado) { progreso("Conecta «Permisos avanzados (adb)» primero (Sistema)"); return }
+        // Sin conexión hecha aún en esta sesión, vale con tener la clave: Adb.shell conecta al instalar.
+        if (!Adb.conectado && !File(app.filesDir, "adbkey").isFile) { progreso("Conecta «Permisos avanzados (adb)» primero (Sistema)"); return }
         Thread {
             // Siempre el mismo nombre: no hace falta limpiar versiones viejas y la ruta queda fija.
             val archivo = File(app.getExternalFilesDir(null), "actualizacion.apk")
@@ -77,7 +78,11 @@ object Actualizar {
                 return@Thread
             }
             principal.post { progreso("Instalando…") }
-            Adb.enSegundoPlano(app, "pm install -r ${archivo.absolutePath}") { r ->
+            // Se instala ENCIMA (-r): es una actualización, se conservan ajustes, fondos y permisos.
+            // En Android 9 el sistema no puede leer de /sdcard/Android/data (SELinux): se copia antes a
+            // /data/local/tmp, donde sí lee (3/12, MSSP3: «La TV no ha dejado instalarla»).
+            val tmp = "/data/local/tmp/starktv-actualizacion.apk"
+            Adb.enSegundoPlano(app, "cp ${archivo.absolutePath} $tmp; pm install -r $tmp; rm $tmp") { r ->
                 progreso(if (r?.contains("Success") == true) "Instalada la ${nueva.version}: reinicia Stark TV"
                 else "La TV no ha dejado instalarla; prueba a mano")
             }
