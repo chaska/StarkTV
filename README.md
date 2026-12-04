@@ -42,7 +42,7 @@
 | TV | Modelo | Sistema | Probada con | Notas |
 |---|---|---|---|---|
 | Thomson 2K Android TV | `Thomson_2K_ATV2` (MediaTek, 1 GB de RAM) | Android TV 14 | 0.9.42 | La TV de desarrollo: todo funciona, también la MiniTV y el PAP. Mando Bluetooth Thomson. |
-| TCL Smart TV Pro | Realtek RTD6748 | Google TV · Android 12 | 0.9.58 | Launcher, INPUT, Ajustes y volumen del mando. El PAP con la antena aún sale en negro. |
+| TCL Smart TV Pro | Realtek RTD6748 | Google TV · Android 12 | 0.9.68 | Launcher, INPUT, Ajustes y volumen del mando. PAP: la tecla «i» hace de tuerca; un solo vídeo a la vez (antena, HDMI o reproductor de una app). |
 | Xiaomi Mi TV | `MiTV-MOOR2` (MediaTek) | Google TV · Android 11 | 0.9.52 | Launcher, INPUT, Ajustes e Inicio del mando. |
 | Xiaomi Mi TV | `MiTV_MSSP3` (MediaTek) | Android TV 9 | 0.9.52 | Launcher, INPUT, Ajustes e Inicio del mando. |
 

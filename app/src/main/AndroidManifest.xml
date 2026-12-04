@@ -104,6 +104,14 @@
             android:launchMode="singleTask"
             android:taskAffinity="com.chaska.inicio.papfondo" />
 
+        <!-- PAP de dos fuentes de TV en una sola pantalla (teles sin ventanas libres visibles, Android 12 de TV). -->
+        <activity
+            android:name=".pap.VisorDoble"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.chaska.inicio.papdoble" />
+
         <!-- Visores de TV del PAP: uno por mitad, cada uno en su tarea para poder estar a la vez. -->
         <activity
             android:name=".pap.VisorIzq"

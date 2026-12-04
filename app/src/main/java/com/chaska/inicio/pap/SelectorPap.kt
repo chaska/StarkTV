@@ -214,6 +214,8 @@ class SelectorPap private constructor(private val ctx: Context) {
         if (cambio) { cerrar(); Pap.lanzar(ctx, aj, parte, cambio = true); return }
         aj.papParte = parte
         Pap.aplicarSonido(ctx, aj)
+        // PAP de dos TV en una sola pantalla: no hay ventanas que poner delante, solo cambia la parte que se maneja.
+        VisorDoble.actual?.let { it.manejar(parte); principal.postDelayed({ cerrar() }, 250); return }
         // La capa se queda puesta hasta que la parte elegida está delante: si se quitaba antes, el mando seguía en la
         // otra parte y el OK siguiente le llegaba a ella (02/11). Mientras, las teclas se las queda el selector.
         val b = Pap.busqueda(if (parte == 1) aj.papIzq else aj.papDer, parte)

@@ -35,6 +35,8 @@ class Teclas : AccessibilityService() {
                 // Inicio 08:01.46, Stark delante 08:06.47). La depuración sí puede saltarse esa espera: entra en ~0,5 s.
                 if (Adb.conectado || java.io.File(filesDir, "adbkey").isFile) Adb.enSegundoPlano(this, "am start -n $packageName/.MainActivity")
             }
+            // La app de TV de la tele se puso encima del PAP (HDMI-CEC: la Play 5 pide ser la fuente activa): se vuelve al PAP.
+            if (com.chaska.inicio.pap.Pap.tapadoPorLaTele(this, it)) despues { com.chaska.inicio.pap.Pap.recuperar(this) }
         }
     }
 
@@ -130,9 +132,10 @@ class Teclas : AccessibilityService() {
      */
     override fun onKeyEvent(e: KeyEvent): Boolean {
         if (!Pap.activo(Ajustes(this))) return false
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) android.util.Log.i("InicioTV", "PAP: tecla ${e.keyCode} (scan ${e.scanCode})")
         // Selector del PAP abierto (no tiene foco, para no molestar a la app de debajo): las teclas van a él.
         val selector = SelectorPap.actual
-        if (selector != null && SelectorPap.visible && e.keyCode !in TECLAS_AJUSTES && e.keyCode !in TECLAS_ESTRELLA &&
+        if (selector != null && SelectorPap.visible && e.keyCode !in TECLAS_AJUSTES && e.keyCode !in TECLAS_ESTRELLA && e.keyCode !in TECLAS_PAP &&
             e.keyCode !in TECLAS_SISTEMA) {
             val copia = KeyEvent(e)
             despues { selector.tecla(copia) }
@@ -140,7 +143,7 @@ class Teclas : AccessibilityService() {
         }
         // La tuerca o la estrella abren el selector y mantenidas cierran el PAP. Es lo que llega siempre:
         // Inicio no llega si una app tiene un vídeo a pantalla completa.
-        if (e.keyCode in TECLAS_AJUSTES || e.keyCode in TECLAS_ESTRELLA) {
+        if (e.keyCode in TECLAS_AJUSTES || e.keyCode in TECLAS_ESTRELLA || e.keyCode in TECLAS_PAP) {
             if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 1) { largo = true; despues { Pap.cerrar(this, Ajustes(this)) } }
             if (e.action == KeyEvent.ACTION_UP) {
                 if (!largo) despues { val s = SelectorPap.actual; if (s != null && SelectorPap.visible) s.seguir() else Pap.selector(this) }
@@ -203,6 +206,8 @@ class Teclas : AccessibilityService() {
         val TECLAS_AJUSTES = setOf(KeyEvent.KEYCODE_BUTTON_14, KeyEvent.KEYCODE_SETTINGS)
         // La estrella del mando Thomson llega como ZOOM_OUT (169, scan 240); MediaTek la usa para sus favoritos.
         val TECLAS_ESTRELLA = setOf(KeyEvent.KEYCODE_ZOOM_OUT)
+        // La «i» del mando TCL (INFO): ahí la tuerca no llega a ninguna app (4/12). Solo dentro del PAP hace de tuerca.
+        val TECLAS_PAP = setOf(KeyEvent.KEYCODE_INFO)
 
         /**
          * Android a veces deja el servicio «conectándose» sin llegar a arrancarlo (02/11, tras actualizar): está

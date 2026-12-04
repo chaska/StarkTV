@@ -128,6 +128,26 @@ object Pap {
 
     private fun abrirPartes(act: Context, aj: Ajustes, manejar: Int, nuevo: Boolean, cambio: Boolean) {
         val (r1, r2) = limites(act, aj.papReparto)
+        val dosTv = aj.papIzq.startsWith(TV) && aj.papDer.startsWith(TV)
+        // Dos fuentes de TV y una tele que no pinta ventanas libres (Android 12 de TV): las dos en una sola pantalla.
+        if (dosTv && !ventanasLibresSeVen(act)) {
+            Visor.abiertos.toList().forEach { it.finishAndRemoveTask() }
+            FondoPap.actual?.finishAndRemoveTask()
+            aj.papActivo = true
+            aj.papParte = manejar
+            lanzadoEnEsteProceso = true
+            val f = { c: String -> c.removePrefix(TV).toIntOrNull() ?: 0 }
+            val zona = { r: Rect -> intArrayOf(r.left, r.top, r.width(), r.height()) }
+            try {
+                act.startActivity(Intent(act, VisorDoble::class.java)
+                    .putExtra(VisorDoble.EXTRA_FUENTES, intArrayOf(f(aj.papIzq), f(aj.papDer)))
+                    .putExtra(VisorDoble.EXTRA_ZONAS, zona(r1) + zona(r2))
+                    .putExtra(VisorDoble.EXTRA_PARTE, manejar)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opciones(null, MODO_PANTALLA_COMPLETA))
+            } catch (e: Exception) { Log.w(TAG, "PAP: sin visor doble: $e") }
+            return
+        }
+        VisorDoble.actual?.finishAndRemoveTask()
         // Android corre 80 px una ventana libre si cae en el sitio exacto de otra (aunque esté oculta,
         // p. ej. de un PAP anterior). Al empezar de cero se cierran nuestros visores y se desplaza 0-2 px.
         // Al cambiar lo que va en una parte, la nueva ventana caería donde la vieja: también se desplaza.
@@ -149,6 +169,9 @@ object Pap {
         aj.papActivo = true
         aj.papParte = manejar
         lanzadoEnEsteProceso = true
+        val directas = ventanasLibresSeVen(act)
+        val retraso = android.os.Handler(android.os.Looper.getMainLooper())
+        var paso = 0
         for (i in orden) {
             val (clave, rect, parte) = partes[i]
             val ventana = sitio(clave, rect, parte)
@@ -161,8 +184,20 @@ object Pap {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 else -> Apps.intentDe(act, clave) ?: continue
             }
-            try { act.startActivity(intent, opciones(ventana, MODO_VENTANA)) }
-            catch (e: Exception) { Log.w(TAG, "PAP: no se pudo abrir $clave: $e") }
+            if (directas) {
+                try { act.startActivity(intent, opciones(ventana, MODO_VENTANA)) }
+                catch (e: Exception) { Log.w(TAG, "PAP: no se pudo abrir $clave: $e") }
+            } else {
+                // Android 12 de TV (TCL, 4/12): una ventana que NACE en una parte no se pinta nunca; una que ya estaba a
+                // pantalla completa y pasa a su parte, sí (lo hacía Jellyfin). Se abre entera y a los 0,7 s, en su sitio.
+                val t0 = paso++ * 1400L
+                retraso.postDelayed({
+                    try { act.startActivity(intent, opciones(null, MODO_PANTALLA_COMPLETA)) } catch (e: Exception) { Log.w(TAG, "PAP: no se pudo abrir $clave: $e") }
+                }, t0)
+                retraso.postDelayed({
+                    try { act.startActivity(intent, opciones(ventana, MODO_VENTANA)) } catch (e: Exception) { Log.w(TAG, "PAP: no se pudo colocar $clave: $e") }
+                }, t0 + 700)
+            }
         }
         colocar(act.applicationContext, aj, objetivos, manejar)
         aplicarSonido(act.applicationContext, aj)
@@ -260,7 +295,7 @@ object Pap {
     fun aplicarSonido(ctx: Context, aj: Ajustes) {
         for ((parte, clave) in listOf(1 to aj.papIzq, 2 to aj.papDer)) {
             val si = suena(aj, parte)
-            if (clave.startsWith(TV)) Visor.abiertos.filter { it.parte == parte }.forEach { it.sonido(si) }
+            if (clave.startsWith(TV)) { Visor.abiertos.filter { it.parte == parte }.forEach { it.sonido(si) }; VisorDoble.actual?.sonido(parte, si) }
             // YouTube (web) va dentro de Stark TV: appops lo dejaría sonando (o callaría la antena); se calla la web.
             else if (clave == YOUTUBE_WEB) VisorWeb.abiertos.filter { it.parte == parte }.forEach { it.sonido(si) }
             else if (Adb.esPaquete(clave)) Adb.enSegundoPlano(ctx, "appops set $clave PLAY_AUDIO ${if (si) "allow" else "ignore"}")
@@ -311,7 +346,51 @@ object Pap {
      * ventanas) ni que exista el fondo: si se cerraron las partes o se volvió al inicio, el fondo queda escondido
      * y al pulsar PAP salía solo el selector encima del launcher (02/11). Así se empieza uno nuevo.
      */
-    fun activo(aj: Ajustes) = aj.papActivo && FondoPap.actual != null && FondoPap.visible
+    /**
+     * Si la tele enseña las ventanas libres. En Android 12 de TV (TCL, 4/12) existen y suenan, pero el sistema
+     * nunca las muestra (su gestor de ventanas de TV no trae el de ventanas libres): todo el PAP salía negro.
+     */
+    fun ventanasLibresSeVen(ctx: Context): Boolean {
+        val pm = ctx.packageManager
+        if (pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_FREEFORM_WINDOW_MANAGEMENT)) return true
+        return !(Build.VERSION.SDK_INT >= 31 && pm.hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK))
+    }
+
+    /** Apps de TV de la propia tele: las que abren un canal o una entrada HDMI (la que abre HDMI-CEC al cambiar de entrada). */
+    private fun appsDeTv(ctx: Context): Set<String> = appsTv ?: run {
+        val pm = ctx.packageManager
+        val usos = listOf(Intent(Intent.ACTION_VIEW, android.media.tv.TvContract.buildChannelUri(1)),
+            Intent(Intent.ACTION_VIEW, android.media.tv.TvContract.buildChannelUriForPassthroughInput("x")))
+        usos.flatMap { pm.queryIntentActivities(it, 0) }.map { it.activityInfo.packageName }
+            .filter { it != ctx.packageName && it != "android" }.toSet().also { appsTv = it }
+    }
+    private var appsTv: Set<String>? = null
+    private var rescates = 0
+    private var desde = 0L
+
+    /** ¿La app de TV de la tele acaba de taparnos el PAP en marcha? (Y no es lo que va en una de las partes.) */
+    fun tapadoPorLaTele(ctx: Context, paquete: String): Boolean {
+        if (!lanzadoEnEsteProceso || paquete == ctx.packageName) return false
+        val aj = Ajustes(ctx)
+        if (!aj.papActivo || paquete == aj.papIzq || paquete == aj.papDer) return false
+        return paquete in appsDeTv(ctx)
+    }
+
+    /**
+     * Vuelve a poner el PAP delante, igual en todas las teles y con cualquier fuente: la Play 5 (y cualquier aparato
+     * con HDMI-CEC) hace que la tele abra su app de TV a pantalla completa (TCL, 4/12). Máximo 6 veces por minuto,
+     * por si algo se empeña en ponerse delante una y otra vez.
+     */
+    fun recuperar(ctx: Context) {
+        val ahora = android.os.SystemClock.uptimeMillis()
+        if (ahora - desde > 60_000) { desde = ahora; rescates = 0 }
+        if (++rescates > 6) return
+        Log.i(TAG, "PAP: la app de TV de la tele se puso delante: se vuelve al PAP")
+        val aj = Ajustes(ctx)
+        lanzar(ctx, aj, aj.papParte)
+    }
+
+    fun activo(aj: Ajustes) = aj.papActivo && ((FondoPap.actual != null && FondoPap.visible) || (VisorDoble.actual != null && VisorDoble.visible))
 
     /** Lo único que llama el launcher: si el PAP está en marcha abre el selector; si no, lo empieza. */
     fun empezar(act: Context) {
@@ -337,6 +416,7 @@ object Pap {
         Visor.abiertos.toList().forEach { it.finishAndRemoveTask() }
         VisorWeb.abiertos.toList().forEach { it.finishAndRemoveTask() }
         FondoPap.actual?.finishAndRemoveTask()
+        VisorDoble.actual?.finishAndRemoveTask()
         SelectorPap.actual?.cerrar()
         val app = ctx.applicationContext
         apps.forEach { Adb.enSegundoPlano(app, "appops set $it PLAY_AUDIO allow") }      // devolverles el sonido
