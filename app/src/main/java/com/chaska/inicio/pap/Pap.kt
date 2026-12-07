@@ -254,6 +254,7 @@ object Pap {
     fun recoger(ctx: Context) {
         if (lanzadoEnEsteProceso) return
         val app = ctx.applicationContext
+        devolverSonido(app)
         val aj = Ajustes(app)
         Thread {
             val fin = android.os.SystemClock.uptimeMillis() + 20_000
@@ -298,7 +299,10 @@ object Pap {
             if (clave.startsWith(TV)) { Visor.abiertos.filter { it.parte == parte }.forEach { it.sonido(si) }; VisorDoble.actual?.sonido(parte, si) }
             // YouTube (web) va dentro de Stark TV: appops lo dejaría sonando (o callaría la antena); se calla la web.
             else if (clave == YOUTUBE_WEB) VisorWeb.abiertos.filter { it.parte == parte }.forEach { it.sonido(si) }
-            else if (Adb.esPaquete(clave)) Adb.enSegundoPlano(ctx, "appops set $clave PLAY_AUDIO ${if (si) "allow" else "ignore"}")
+            else if (Adb.esPaquete(clave)) {
+                mudas(ctx, clave, !si)
+                Adb.enSegundoPlano(ctx, "appops set $clave PLAY_AUDIO ${if (si) "allow" else "ignore"}")
+            }
         }
     }
 
@@ -390,6 +394,28 @@ object Pap {
         lanzar(ctx, aj, aj.papParte)
     }
 
+    /** Apps a las que el PAP ha quitado el sonido (appops PLAY_AUDIO ignore), guardadas por si Stark TV se cierra de golpe. */
+    private const val K_MUDAS = "pap_mudas"
+
+    private fun mudas(ctx: Context, paquete: String, muda: Boolean) {
+        val p = Ajustes(ctx).p
+        val s = p.getStringSet(K_MUDAS, emptySet())!!.toMutableSet()
+        if (if (muda) s.add(paquete) else s.remove(paquete)) p.edit().putStringSet(K_MUDAS, s).apply()
+    }
+
+    /**
+     * Devuelve el sonido a las apps que el PAP dejó calladas. Si Stark TV se cerró con el PAP abierto (al instalar
+     * una versión, 4/12: Jellyfin se quedó muda), nadie se lo devolvía; ahora se hace al cerrar el PAP y al arrancar.
+     */
+    fun devolverSonido(ctx: Context) {
+        val p = Ajustes(ctx).p
+        val s = p.getStringSet(K_MUDAS, emptySet())!!.toSet()
+        if (s.isEmpty()) return
+        s.forEach { Adb.enSegundoPlano(ctx, "appops set $it PLAY_AUDIO allow") }
+        p.edit().remove(K_MUDAS).apply()
+        Log.i(TAG, "PAP: devuelto el sonido a ${s.joinToString()}")
+    }
+
     fun activo(aj: Ajustes) = aj.papActivo && ((FondoPap.actual != null && FondoPap.visible) || (VisorDoble.actual != null && VisorDoble.visible))
 
     /** Lo único que llama el launcher: si el PAP está en marcha abre el selector; si no, lo empieza. */
@@ -420,6 +446,7 @@ object Pap {
         SelectorPap.actual?.cerrar()
         val app = ctx.applicationContext
         apps.forEach { Adb.enSegundoPlano(app, "appops set $it PLAY_AUDIO allow") }      // devolverles el sonido
+        devolverSonido(app)
         // Las apps del PAP se cierran de verdad: si no, seguían sonando detrás del inicio (TDTChannels, 02/11).
         // Con adb, se quitan sus ventanas y se paran; sin adb, Android deja cerrar las que ya están en segundo plano.
         Thread {

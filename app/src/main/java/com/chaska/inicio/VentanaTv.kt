@@ -527,7 +527,7 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
          * búsqueda cae en probar unas pocas filas sueltas, en [buscarCanales]).
          */
         fun preguntarAFabricante(ctx: Context, listo: (Long?) -> Unit) {
-            val intent = APPS_TV.firstNotNullOfOrNull { Apps.intentDe(ctx, it) }
+            val intent = appTv(ctx)?.let { Apps.intentDe(ctx, it) }
             if (intent == null) { listo(null); return }
             try { ctx.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
             catch (e: Exception) { Log.w(TAG, "preguntar a la app de TV: $e"); listo(null); return }
@@ -580,8 +580,21 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
          * Se le dice el paquete de la app de TV: con el launcher de Google activo, el «ver canal» sin paquete se lo
          * podía quedar él.
          */
+        /**
+         * La app de TV de la tele. Primero las conocidas; si no está ninguna, la que Android dice que abre un canal
+         * (MOOR2, 7/12: es com.mitv.livetv y, con solo la lista fija, OK en la MiniTV no hacía nada).
+         */
+        fun appTv(ctx: Context): String? {
+            val pm = ctx.packageManager
+            APPS_TV.firstOrNull { Apps.intentDe(ctx, it) != null }?.let { return it }
+            val ver = android.content.Intent(android.content.Intent.ACTION_VIEW)
+                .setDataAndType(TvContract.buildChannelUri(1), TvContract.Channels.CONTENT_ITEM_TYPE)
+            return pm.queryIntentActivities(ver, 0).map { it.activityInfo.packageName }
+                .firstOrNull { it != ctx.packageName && it != "android" }
+        }
+
         fun cambiarFuente(ctx: Context, fuente: Int) {
-            val tv = APPS_TV.firstOrNull { Apps.intentDe(ctx, it) != null }
+            val tv = appTv(ctx)
             if (fuente > 0 && tv != null) {
                 val tim = ctx.getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager
                 val todas = try { tim?.tvInputList ?: emptyList() } catch (e: Exception) { emptyList() }
@@ -593,7 +606,11 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
                     try { ctx.startActivity(ver); return } catch (e: Exception) { Log.w(TAG, "abrir fuente $fuente: $e") }
                 }
             }
-            val app = tv?.let { Apps.intentDe(ctx, it) } ?: return
+            if (tv == null) { Log.w(TAG, "abrir la TV: esta tele no tiene app de TV"); return }
+            // La antena: su app de TV (si no se deja abrir como app, se le pide que muestre el último canal).
+            val app = Apps.intentDe(ctx, tv) ?: android.content.Intent(android.content.Intent.ACTION_VIEW)
+                .setDataAndType(TvContract.buildChannelUri(ctx.getSharedPreferences("ajustes", Context.MODE_PRIVATE).getLong("tv_canal", 1)),
+                    TvContract.Channels.CONTENT_ITEM_TYPE).setPackage(tv)
             try { ctx.startActivity(app.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { Log.w(TAG, "abrir la app de TV: $e") }
         }
 
