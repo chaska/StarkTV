@@ -52,6 +52,8 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
     /** Sin lista de canales: se prueba por número de fila del canal (Live TV usa ~1500). */
     private var idCanal = -1L
     private var intento = 0
+    /** Sube en cada encendido y apagado: una lectura del registro que llega tarde no cambia un canal ya distinto. */
+    private var vezEncendido = 0
     private val siguiente = Runnable { probarSinCanal() }
     private val vigia = Runnable { if (estado.visibility == View.VISIBLE) otroIntento() }
     /** Ya hubo imagen y se perdió (en el PAP, otra app que reproduce vídeo se queda la vía de vídeo del chip). */
@@ -148,7 +150,12 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
         Log.i(TAG, "sintonizadores=$sintonizadores canales=${canales.size}")
         if (canales.isNotEmpty()) {
             val guardado = prefs.getLong("tv_canal", -1)
-            actual = canales.indexOfFirst { it.id == guardado }.takeIf { it >= 0 } ?: 0
+            // Primero el canal que se está viendo en la TV (lo que dice el fabricante o el aviso de MediaTek con su
+            // número); si no se sabe, el último de la MiniTV. MOOR2, 7/12: con lista de canales salía siempre el de
+            // la MiniTV, no el que tenías puesto en la tele.
+            val deLaTele = ultimoCanalDelFabricante()?.let { id -> canales.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+                ?: prefs.getInt(K_ULTIMO, -1).takeIf { it > 0 }?.let { n -> canales.indexOfFirst { it.numero.trim().toIntOrNull() == n } }?.takeIf { it >= 0 }
+            actual = deLaTele ?: canales.indexOfFirst { it.id == guardado }.takeIf { it >= 0 } ?: 0
             sintonizar()
         } else if (entrada != null) {
             intento = 0
@@ -159,7 +166,25 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
             // (MediaTek), o directamente si el fabricante lo deja mirar en sus Ajustes (TCL).
             filaDe(prefs.getInt(K_ULTIMO, -1))?.let { idCanal = it }
             ultimoCanalDelFabricante()?.let { idCanal = it }
-            probarSinCanal()
+            // MediaTek sin lista (Xiaomi MOOR2, 7/12): Live TV no avisa al cambiar de canal, así que K_ULTIMO se
+            // quedaba con el último que sintonizó Stark TV. Su sintonizador sí apunta en el registro la fila de
+            // cada cambio («onTune, channelUri = …/channel/1036»): la última es la que se estaba viendo en la tele.
+            // Se lee ANTES de sintonizar (si no, la última sería la nuestra); si tarda más de 2,5 s, se sintoniza lo
+            // que había y, si luego llega otra fila, se cambia.
+            if (entrada?.startsWith("com.mediatek") == true) {
+                val vez = ++vezEncendido
+                var puesto = false
+                val poner = { fila: Long? ->
+                    if (vez == vezEncendido) {
+                        val cambia = fila != null && fila != idCanal
+                        if (cambia) { Log.i(TAG, "la tele estaba en la fila $fila (registro de MediaTek)"); idCanal = fila!! }
+                        if (!puesto || cambia) { puesto = true; intento = 0; probarSinCanal() }
+                    }
+                }
+                postDelayed({ poner(null) }, 2500)
+                val app = context.applicationContext
+                Thread { val f = ultimaFilaSintonizada(app); post { poner(f) } }.start()
+            } else probarSinCanal()
         } else {
             estado.text = "Esta TV no deja ver el sintonizador"
         }
@@ -204,6 +229,7 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
     }
 
     fun apagar() {
+        vezEncendido++
         removeCallbacks(recuperar)
         tuvoImagen = false; recuperaciones = 0; enSegundo = false
         removeCallbacks(siguiente)
@@ -510,6 +536,13 @@ class VentanaTv(ctx: Context, sel: Int, private val prefs: SharedPreferences) : 
          * fila que usa Stark TV para sintonizar (comprobado el 27/11). Se amplía con la clave de cada fabricante.
          */
         private val CLAVES_ULTIMO_CANAL = listOf("recent_play_channel_id")
+
+        /** Última fila que sintonizó el sintonizador MediaTek (Live TV o Stark TV), leída del registro por adb. Bloquea. */
+        fun ultimaFilaSintonizada(ctx: Context): Long? {
+            val log = Adb.shell(ctx, "logcat -d -v raw") ?: return null
+            return Regex("""onTune, channelUri = content://android\.media\.tv/channel/(\d+)""").findAll(log)
+                .lastOrNull()?.groupValues?.get(1)?.toLongOrNull()?.takeIf { it > 0 }
+        }
 
         fun ultimoCanalDelFabricante(ctx: Context): Long? {
             val cr = ctx.contentResolver

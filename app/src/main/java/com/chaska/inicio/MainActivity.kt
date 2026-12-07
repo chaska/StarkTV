@@ -1219,6 +1219,7 @@ class MainActivity : Activity() {
 
     private fun cambiarPorDefecto(serlo: Boolean) {
         aj.tomarInicio = serlo
+        Encendido.mandarSobreAndroid(this)          // de launcher: los apagados por tiempo los decide Stark TV
         swPorDefecto?.encendido = serlo
         val desactivados = OTROS_INICIOS.filter { p -> try { !packageManager.getApplicationInfo(p, 0).enabled } catch (e: Exception) { false } }
         if (desactivados.isNotEmpty()) {

@@ -80,6 +80,46 @@ object Encendido {
         h.postDelayed(apagar, falta)
     }
 
+    // ---------- Apagado por no usarla: lo decide Stark TV, no Android ----------
+
+    private const val K_ORIGINAL = "android_apagado_original"
+
+    /**
+     * Android duerme la tele a los X min sin tocar el mando («apagar pantalla», «apagar si no se usa»). Con Stark TV
+     * de launcher manda Ajustes › Encendido (7/12, MOOR2: «Apagar TV en: No» y se apagaba a los 10 min). Se ponen
+     * esos tiempos de Android en «nunca» y se apunta cómo estaban, para devolverlos al dejar de ser el launcher.
+     */
+    fun mandarSobreAndroid(ctx: Context) {
+        val aj = Ajustes(ctx)
+        if (!aj.tomarInicio) { devolverAndroid(ctx); return }
+        val cr = ctx.contentResolver
+        if (aj.p.getString(K_ORIGINAL, null) == null) {
+            val o = listOf(android.provider.Settings.System.getString(cr, "screen_off_timeout"),
+                android.provider.Settings.Secure.getString(cr, "sleep_timeout"),
+                android.provider.Settings.Secure.getString(cr, "attentive_timeout")).joinToString("|") { it ?: "" }
+            aj.p.edit().putString(K_ORIGINAL, o).apply()
+        }
+        try {
+            android.provider.Settings.Secure.putString(cr, "sleep_timeout", "-1")
+            android.provider.Settings.Secure.putString(cr, "attentive_timeout", "-1")
+        } catch (e: Exception) { Log.w(TAG, "encendido: sin permiso para los tiempos de Android: $e") }
+        // «Apagar pantalla» es de Ajustes del sistema: con la depuración de Stark TV.
+        Adb.enSegundoPlano(ctx, "settings put system screen_off_timeout 2147483647")
+    }
+
+    /** Deja los tiempos de apagado de Android como estaban antes de Stark TV. */
+    fun devolverAndroid(ctx: Context) {
+        val aj = Ajustes(ctx)
+        val o = aj.p.getString(K_ORIGINAL, null)?.split('|') ?: return
+        val cr = ctx.contentResolver
+        fun secure(k: String, v: String?) = try {
+            android.provider.Settings.Secure.putString(cr, k, v?.takeIf { it.isNotEmpty() })
+        } catch (e: Exception) { false }
+        secure("sleep_timeout", o.getOrNull(1)); secure("attentive_timeout", o.getOrNull(2))
+        o.getOrNull(0)?.takeIf { it.isNotEmpty() }?.let { Adb.enSegundoPlano(ctx, "settings put system screen_off_timeout $it") }
+        aj.p.edit().remove(K_ORIGINAL).apply()
+    }
+
     // ---------- Volumen máximo de noche ----------
 
     private fun esNoche(aj: Ajustes): Boolean {
@@ -177,6 +217,7 @@ object Encendido {
         } catch (e: Exception) { Log.w(TAG, "encendido: $e") }
         armar(s)
         limitar(s)
+        mandarSobreAndroid(s)
         if (recienEncendida) h.postDelayed(alEncender, 3000)
         h.postDelayed(dormir, if (recienEncendida) 60_000L else 20_000L)  // tras arrancar, Play Store se abre solo
     }
