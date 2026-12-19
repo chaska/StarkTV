@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="../../releases/latest"><img src="https://img.shields.io/badge/versión-0.9.42-f2a93b?style=flat-square" alt="Versión 0.9.42"></a>
+  <a href="../../releases/latest"><img src="https://img.shields.io/badge/versión-0.9.75-f2a93b?style=flat-square" alt="Versión 0.9.75"></a>
   <img src="https://img.shields.io/badge/Android%20TV-11%20o%20superior-3ccb8f?style=flat-square" alt="Android TV 11 o superior">
   <img src="https://img.shields.io/badge/licencia-GPL--3.0-4fa3f7?style=flat-square" alt="Licencia GPL-3.0">
   <img src="https://img.shields.io/badge/APK-4%20MB-a77bf3?style=flat-square" alt="APK de 4 MB">
@@ -41,7 +41,7 @@
 
 | TV | Modelo | Sistema | Probada con | Notas |
 |---|---|---|---|---|
-| Thomson 2K Android TV | `Thomson_2K_ATV2` (MediaTek, 1 GB de RAM) | Android TV 14 | 0.9.42 | La TV de desarrollo: todo funciona, también la MiniTV y el PAP. Mando Bluetooth Thomson. |
+| Thomson 2K Android TV | `Thomson_2K_ATV2` (MediaTek, 1 GB de RAM) | Android TV 14 | 0.9.75 | La TV de desarrollo: todo funciona, también la MiniTV y el PAP. Mando Bluetooth Thomson. |
 | TCL Smart TV Pro | Realtek RTD6748 | Google TV · Android 12 | 0.9.68 | Launcher, INPUT, Ajustes y volumen del mando. PAP: la tecla «i» hace de tuerca; un solo vídeo a la vez (antena, HDMI o reproductor de una app). |
 | Xiaomi Mi TV | `MiTV-MOOR2` (MediaTek) | Google TV · Android 11 | 0.9.73 | Launcher, INPUT, Ajustes e Inicio del mando. OK en la MiniTV abre la TV en grande; la MiniTV sigue el canal de Live TV. |
 | Xiaomi Mi TV | `MiTV_MSSP3` (MediaTek) | Android TV 9 | 0.9.52 | Launcher, INPUT, Ajustes e Inicio del mando. |
@@ -205,7 +205,7 @@ Límites del chip (probado en la Thomson): la antena y una app de vídeo van a l
 Descarga el APK de la [última versión](../../releases/latest) y, con la TV en la misma red y la depuración activada:
 
 ```bash
-adb install -r StarkTV-0.9.42.apk
+adb install -r StarkTV-0.9.75.apk
 adb shell appops set com.chaska.inicio MANAGE_EXTERNAL_STORAGE allow
 adb shell pm grant com.chaska.inicio android.permission.WRITE_SECURE_SETTINGS
 adb shell cmd package set-home-activity com.chaska.inicio/.MainActivity

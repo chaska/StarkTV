@@ -13,8 +13,8 @@ android {
         applicationId = "com.chaska.inicio"
         minSdk = 28
         targetSdk = 34
-        versionCode = 98
-        versionName = "0.9.73"
+        versionCode = 102
+        versionName = "0.9.75"
     }
 
     // Firma propia: si existe keystore.properties en la raíz (NUNCA va a GitHub, está en .gitignore),

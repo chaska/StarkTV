@@ -346,8 +346,10 @@ class MainActivity : Activity() {
         val ancho = ViewGroup.LayoutParams.MATCH_PARENT
         val alto = ViewGroup.LayoutParams.WRAP_CONTENT
         val cab = cabecera()
-        // En vertical el dock va de arriba abajo; solo baja si en su lado de arriba hay reloj o botón.
-        val arribaLibre = { izquierda: Boolean -> if (izquierda) !cab.relojIzq && !cab.botonIzq else cab.relojIzq && cab.botonIzq }
+        // En vertical el dock va de arriba abajo; solo baja si en su lado de arriba hay reloj o tuerca.
+        val arribaLibre = { izquierda: Boolean ->
+            !(cab.tuerca.izq == izquierda && cab.tuerca.arriba) && !(cab.reloj.izq == izquierda && cab.reloj.arriba)
+        }
         val lp = when (aj.dock) {
             0 -> FrameLayout.LayoutParams(ancho, alto, Gravity.BOTTOM).apply { bottomMargin = dp(6) }
             1 -> FrameLayout.LayoutParams(ancho, alto, Gravity.CENTER_VERTICAL)
@@ -366,55 +368,62 @@ class MainActivity : Activity() {
         colocarVentana(cab)
     }
 
-    /** Dónde van el reloj y el botón de ajustes. El botón, en la esquina contraria al reloj
-     *  salvo que ahí haya un dock vertical: entonces se pone junto al reloj. */
-    private class Cabecera(val relojIzq: Boolean, val botonIzq: Boolean)
+    /** Una esquina de la pantalla. */
+    private class Esquina(val izq: Boolean, val arriba: Boolean)
+
+    /** Esquina de la MiniTV: la que haya elegido, o abajo-derecha por defecto (automática). */
+    private fun esquinaMiniTv() = when (aj.tvPos) {
+        1 -> Esquina(true, true); 2 -> Esquina(false, true); 3 -> Esquina(true, false)
+        else -> Esquina(false, false)
+    }
+
+    /** Dónde van la tuerca (+PAP) y el reloj: siempre cada uno en su esquina, nunca apilados, para que
+     *  el reparto sea igual pase lo que pase con el dock.
+     *  - Dock de borde (Abajo/Arriba/Izquierda/Derecha): el lado libre es el opuesto al dock; si el
+     *    dock es horizontal se reparten izquierda/derecha, si es vertical arriba/abajo.
+     *  - Dock flotando en medio (Centro/Centro vertical): no hay lado fijo; tuerca y reloj se van al
+     *    lado contrario de la MiniTV («el baile»), repartidos igual que en el caso de borde.
+     */
+    private class Cabecera(val tuerca: Esquina, val reloj: Esquina)
 
     private fun cabecera(): Cabecera {
-        var relojIzq = when (aj.relojPos) {
-            1 -> true
-            2 -> false
-            else -> aj.dock == 5            // automático: el reloj se va al lado que deja libre el dock
+        if (tvGrande) {
+            // MiniTV 2x centrada (solo con dock 0/2/3/5): tuerca y reloj juntos en la columna/fila libre;
+            // ajustarGrande() mide el hueco real, aquí solo hace falta saber de qué lado.
+            if (vertical) { val izq = aj.dock == 5; return Cabecera(Esquina(izq, true), Esquina(izq, false)) }
+            val relojIzq = aj.relojPos == 1
+            val arriba = aj.dock != 2
+            return Cabecera(Esquina(!relojIzq, arriba), Esquina(relojIzq, arriba))
         }
-        if (aj.tvVentana && aj.tvPos in 1..2) {
-            val tvIzq = aj.tvPos == 1
-            if (relojIzq == tvIzq) relojIzq = !tvIzq
+        if (aj.dock == 1) {        // Centro horizontal: libre la fila contraria a la MiniTV
+            val arriba = !esquinaMiniTv().arriba
+            return Cabecera(Esquina(true, arriba), Esquina(false, arriba))
         }
-        var botonIzq = !relojIzq
-        if (botonIzq && aj.dock == 3) botonIzq = false
-        if (!botonIzq && aj.dock == 5) botonIzq = true
-        // MiniTV 2x con el dock a un lado: la tuerca y, debajo, el reloj, en el lado contrario al dock.
-        if (tvGrande && vertical) { botonIzq = aj.dock == 5; relojIzq = botonIzq }
-        return Cabecera(relojIzq, botonIzq)
+        if (aj.dock == 4) {        // Centro vertical: libre la columna contraria a la MiniTV
+            val izq = !esquinaMiniTv().izq
+            return Cabecera(Esquina(izq, true), Esquina(izq, false))
+        }
+        val relojIzq = when (aj.relojPos) { 1 -> true; 2 -> false; else -> false }
+        return when (aj.dock) {
+            0 -> Cabecera(Esquina(!relojIzq, true), Esquina(relojIzq, true))     // Abajo: libre arriba
+            2 -> Cabecera(Esquina(!relojIzq, false), Esquina(relojIzq, false))   // Arriba: libre abajo
+            3 -> Cabecera(Esquina(false, true), Esquina(false, false))          // Izquierda: libre a la derecha
+            else -> Cabecera(Esquina(true, true), Esquina(true, false))         // Derecha: libre a la izquierda
+        }
     }
 
     private fun colocarCabecera(c: Cabecera) {
-        val mismoLado = c.relojIzq == c.botonIzq
-        // Con el dock arriba, la tuerca, el PAP y el reloj van abajo, en sus mismas esquinas.
-        val abajo = aj.dock == 2
-        val vertical = if (abajo) Gravity.BOTTOM else Gravity.TOP
-        val lado = vertical or if (c.botonIzq) Gravity.START else Gravity.END
-        botonAjustes.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, lado).apply {
-            if (abajo) bottomMargin = dp(16) else topMargin = dp(16); marginStart = dp(22); marginEnd = dp(22)
+        fun lado(e: Esquina) = (if (e.arriba) Gravity.TOP else Gravity.BOTTOM) or if (e.izq) Gravity.START else Gravity.END
+        botonAjustes.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, lado(c.tuerca)).apply {
+            if (c.tuerca.arriba) topMargin = dp(16) else bottomMargin = dp(16); marginStart = dp(22); marginEnd = dp(22)
         }
         // El botón PAP, junto a la tuerca (hacia dentro de la pantalla).
-        botonPap.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, lado).apply {
-            if (abajo) bottomMargin = dp(16) else topMargin = dp(16); marginStart = dp(78); marginEnd = dp(78)
+        botonPap.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, lado(c.tuerca)).apply {
+            if (c.tuerca.arriba) topMargin = dp(16) else bottomMargin = dp(16); marginStart = dp(78); marginEnd = dp(78)
         }
         bloqueReloj.gravity = Gravity.CENTER_HORIZONTAL
-        if (tvGrande && Ajustes.esVertical(aj.dock)) {
-            bloqueReloj.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or if (c.relojIzq) Gravity.START else Gravity.END).apply {
-                topMargin = dp(if (aj.papBoton) 128 else 76); marginStart = dp(22); marginEnd = dp(22)
-            }
-            return
-        }
-        bloqueReloj.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            vertical or if (c.relojIzq) Gravity.START else Gravity.END).apply {
-            if (abajo) bottomMargin = dp(22) else topMargin = dp(22)
-            // Si comparte esquina con el botón, se aparta para dejarle sitio.
-            val borde = dp(if (mismoLado) (if (aj.papBoton) 140 else 84) else 40)
-            marginStart = borde; marginEnd = borde
+        bloqueReloj.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, lado(c.reloj)).apply {
+            if (c.reloj.arriba) topMargin = dp(22) else bottomMargin = dp(22); marginStart = dp(40); marginEnd = dp(40)
         }
     }
 
@@ -430,22 +439,17 @@ class MainActivity : Activity() {
             ajustarGrande()
             return
         }
-        if (aj.tvPos in 1..4) {
-            val izq = aj.tvPos == 1 || aj.tvPos == 3
-            val arriba = aj.tvPos <= 2
-            lp.gravity = (if (arriba) Gravity.TOP else Gravity.BOTTOM) or (if (izq) Gravity.START else Gravity.END)
-            if (arriba) lp.topMargin = dp(76)
-            else lp.bottomMargin = if (aj.dock == 0) {
-                val alto = Ficha.ANCHOS[aj.tamano.coerceIn(0, 3)] * 9 / 16
-                dp(alto + 34 + (if (aj.reflejo) alto * .4f else 0f) + (if (aj.nombres) 22 else 0))
-            } else dp(32)
-            lp.marginStart = dp(32); lp.marginEnd = dp(32)
+        // Con el dock flotando en medio no hay «automática»: sin esquina elegida, abajo-derecha por defecto.
+        val tvPosEf = if (aj.tvPos == 0 && (aj.dock == 1 || aj.dock == 4)) 4 else aj.tvPos
+        if (tvPosEf in 1..4) {
+            val esq = Esquina(tvPosEf == 1 || tvPosEf == 3, tvPosEf <= 2)
+            lp.gravity = Gravity.TOP or Gravity.START
             ventana.layoutParams = lp
-            apartarVentana()
+            colocarEnEsquina(esq, lp)
             return
         }
         when (aj.dock) {
-            0 -> { lp.gravity = Gravity.TOP or if (c.relojIzq) Gravity.END else Gravity.START; lp.topMargin = dp(76) }
+            0 -> { lp.gravity = Gravity.TOP or if (c.reloj.izq) Gravity.END else Gravity.START; lp.topMargin = dp(76) }
             // Dock arriba: abajo en el centro, entre la tuerca y el reloj.
             2 -> { lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; lp.bottomMargin = dp(24) }
             3 -> { lp.gravity = Gravity.BOTTOM or Gravity.END; lp.bottomMargin = dp(32) }
@@ -464,12 +468,16 @@ class MainActivity : Activity() {
         vto.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
             override fun onGlobalLayout() {
                 contenido.viewTreeObserver.removeOnGlobalLayoutListener(this)
-                val z = zonaDock ?: return evitarReloj()
+                // Con el dock flotando en medio (Centro/Centro vertical) la esquina de la MiniTV ya la decide
+                // el diseño (las 4 esquinas quedan libres de dock por construcción): no hay que apartarla de
+                // la franja central, o en pantallas bajas se la empuja fuera de la esquina elegida.
+                if (aj.dock == 1 || aj.dock == 4) return evitarCabecera()
+                val z = zonaDock ?: return evitarCabecera()
                 val rv = android.graphics.Rect().also { ventana.getHitRect(it) }
                 val rz = android.graphics.Rect().also { z.getHitRect(it) }
                 // En horizontal la zona ocupa todo el ancho: lo que cuenta es la fila de fichas.
                 if (!vertical) rz.set(0, rz.top, contenido.width, rz.bottom)
-                if (!android.graphics.Rect.intersects(rv, rz)) return evitarReloj()
+                if (!android.graphics.Rect.intersects(rv, rz)) return evitarCabecera()
                 val lp = ventana.layoutParams as FrameLayout.LayoutParams
                 val hueco = dp(16)
                 if (vertical) {
@@ -489,7 +497,7 @@ class MainActivity : Activity() {
                 ventana.layoutParams = lp
                 // Ya apartada del dock, se mira el reloj cuando se haya vuelto a colocar.
                 contenido.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
-                    override fun onGlobalLayout() { contenido.viewTreeObserver.removeOnGlobalLayoutListener(this); evitarReloj() }
+                    override fun onGlobalLayout() { contenido.viewTreeObserver.removeOnGlobalLayoutListener(this); evitarCabecera() }
                 })
             }
         })
@@ -521,10 +529,12 @@ class MainActivity : Activity() {
                         5 -> der = rz.left - hueco
                     }
                 }
-                // Con el dock a un lado, la tuerca y el reloj ocupan la otra columna.
-                if (vertical && bloqueReloj.visibility == View.VISIBLE) {
-                    val rr = android.graphics.Rect().also { bloqueReloj.getHitRect(it) }
-                    if (rr.centerX() > w / 2) der = minOf(der, rr.left - hueco) else izq = maxOf(izq, rr.right + hueco)
+                // La cabecera (tuerca+PAP+reloj) ocupa la columna libre (dock a un lado) o la fila libre
+                // (dock arriba/abajo): se descuenta también, o la ventanota se come el texto del tiempo.
+                val rr = rectCabecera()
+                if (!rr.isEmpty) {
+                    if (vertical) { if (rr.centerX() > w / 2) der = minOf(der, rr.left - hueco) else izq = maxOf(izq, rr.right + hueco) }
+                    else { if (rr.centerY() > h / 2) aba = minOf(aba, rr.top - hueco) else arr = maxOf(arr, rr.bottom + hueco) }
                 }
                 val anchoLibre = (der - izq).coerceAtLeast(dp(60))
                 val altoLibre = (aba - arr).coerceAtLeast(dp(34))
@@ -538,29 +548,93 @@ class MainActivity : Activity() {
         })
     }
 
+    private class Limites(val izq: Int, val der: Int, val arr: Int, val aba: Int)
+
+    /** El hueco libre real para la MiniTV en la esquina `esq`: se resta el dock y la cabecera (tuerca+PAP+
+     *  reloj) MEDIDOS, nunca un margen fijo adivinado (los 76dp/32dp de antes fallaban en cuanto el dock o
+     *  la cabecera medían algo distinto de lo previsto) — así no hace falta apartarla después a toquetazos.
+     *  Con el dock flotando en medio (Centro/Centro vertical) solo se descuenta el lado de su banda que
+     *  toca la esquina elegida: el otro lado ya lo deja libre el diseño de cabecera() («el baile»). */
+    private fun limitesLibres(esq: Esquina): Limites {
+        val w = contenido.width; val h = contenido.height
+        var izq = dp(16); var der = w - dp(16); var arr = dp(16); var aba = h - dp(16)
+        val hueco = dp(10)
+        zonaDock?.let { z ->
+            val rz = android.graphics.Rect().also { z.getHitRect(it) }
+            when (aj.dock) {
+                0 -> aba = minOf(aba, rz.top - hueco)
+                2 -> arr = maxOf(arr, rz.bottom + hueco)
+                3 -> izq = maxOf(izq, rz.right + hueco)
+                5 -> der = minOf(der, rz.left - hueco)
+                1 -> if (esq.arriba) aba = minOf(aba, rz.top - hueco) else arr = maxOf(arr, rz.bottom + hueco)
+                4 -> if (esq.izq) der = minOf(der, rz.left - hueco) else izq = maxOf(izq, rz.right + hueco)
+            }
+        }
+        val rr = rectCabecera()
+        if (!rr.isEmpty) {
+            if (vertical) { if (rr.centerX() > w / 2) der = minOf(der, rr.left - hueco) else izq = maxOf(izq, rr.right + hueco) }
+            else { if (rr.centerY() > h / 2) aba = minOf(aba, rr.top - hueco) else arr = maxOf(arr, rr.bottom + hueco) }
+        }
+        return Limites(izq, der, arr, aba)
+    }
+
+    /** Encaja la ventanita en la esquina `esq`, a ras del hueco libre real (limitesLibres): pegada al
+     *  borde si hay sitio, o lo más cerca que se pueda sin pisar el dock ni la cabecera. */
+    private fun colocarEnEsquina(esq: Esquina, lp: FrameLayout.LayoutParams) {
+        contenido.viewTreeObserver.addOnGlobalLayoutListener(object : android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                contenido.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                val lim = limitesLibres(esq)
+                lp.leftMargin = if (esq.izq) lim.izq else (lim.der - lp.width).coerceAtLeast(lim.izq)
+                lp.topMargin = if (esq.arriba) lim.arr else (lim.aba - lp.height).coerceAtLeast(lim.arr)
+                ventana.layoutParams = lp
+            }
+        })
+    }
+
+    /** La tuerca, el PAP (si se ve) y el reloj (hora+fecha+tiempo, si se ve), juntos: una sola zona a evitar,
+     *  en vez de mirar solo el reloj (dejaba que la ventanita cayera sobre la tuerca al apartarse de él). */
+    private fun rectCabecera(): android.graphics.Rect {
+        val r = android.graphics.Rect().also { botonAjustes.getHitRect(it) }
+        if (botonPap.visibility == View.VISIBLE) r.union(android.graphics.Rect().also { botonPap.getHitRect(it) })
+        r.union(android.graphics.Rect().also { bloqueReloj.getHitRect(it) })
+        return r
+    }
+
     /**
-     * Si la ventanita pisa el bloque de la hora y el tiempo (sobre todo en 2x), se aparta: primero debajo del
-     * reloj, si ahí cabe sin pisar el dock; si no, al otro lado de la pantalla.
+     * Si la ventanita pisa la cabecera (tuerca+PAP+reloj; sobre todo en 2x, sitios explícitos que coincidan
+     * con ella, o cualquier descuadre), se aparta: primero debajo de la cabecera, si ahí cabe sin pisar el
+     * dock; si no, al otro lado de la pantalla, siempre que esté libre de verdad (ni dock ni la propia
+     * cabecera); si ninguno de los dos vale, debajo de los dos, sin salirse nunca de la pantalla.
      */
-    private fun evitarReloj() {
-        if (!aj.tvVentana || bloqueReloj.visibility != View.VISIBLE) return
+    private fun evitarCabecera() {
+        if (!aj.tvVentana) return
         val rv = android.graphics.Rect().also { ventana.getHitRect(it) }
-        val rr = android.graphics.Rect().also { bloqueReloj.getHitRect(it) }
-        if (!android.graphics.Rect.intersects(rv, rr)) return
+        val rr = rectCabecera()
+        if (rr.isEmpty || !android.graphics.Rect.intersects(rv, rr)) return
         val lp = ventana.layoutParams as FrameLayout.LayoutParams
         val hueco = dp(16)
         val rz = zonaDock?.let { z -> android.graphics.Rect().also { z.getHitRect(it); if (!vertical) it.set(0, it.top, contenido.width, it.bottom) } }
+        fun libreDeDock(r: android.graphics.Rect) = rz == null || !android.graphics.Rect.intersects(r, rz)
         val arriba = rr.bottom + hueco
         val debajo = android.graphics.Rect(rv.left, arriba, rv.right, arriba + rv.height())
-        if (debajo.bottom <= contenido.height - dp(16) && (rz == null || !android.graphics.Rect.intersects(debajo, rz))) {
+        // Al otro lado: si estaba a la derecha (donde suele ir el reloj), a la izquierda, y al revés.
+        val derecha = rv.centerX() > contenido.width / 2
+        val anchoV = rv.width()
+        val otroLado = if (derecha) android.graphics.Rect(0, rv.top, anchoV, rv.bottom)
+            else android.graphics.Rect(contenido.width - anchoV, rv.top, contenido.width, rv.bottom)
+        if (debajo.bottom <= contenido.height - dp(16) && libreDeDock(debajo)) {
             lp.gravity = (lp.gravity and Gravity.HORIZONTAL_GRAVITY_MASK) or Gravity.TOP
             lp.topMargin = arriba; lp.bottomMargin = 0
-        } else {
-            // Al otro lado: si estaba a la derecha (donde suele ir el reloj), a la izquierda, y al revés.
-            val derecha = rv.centerX() > contenido.width / 2
+        } else if (libreDeDock(otroLado) && !android.graphics.Rect.intersects(otroLado, rr)) {
             lp.gravity = (lp.gravity and Gravity.VERTICAL_GRAVITY_MASK) or if (derecha) Gravity.START else Gravity.END
             if (derecha) { lp.marginStart = (rz?.takeIf { vertical && it.centerX() < contenido.width / 2 }?.right ?: 0) + dp(32); lp.marginEnd = 0 }
             else { lp.marginEnd = dp(32); lp.marginStart = 0 }
+        } else {
+            // Ni debajo ni al otro lado valen: debajo de los dos, sin pasarse del borde de la pantalla.
+            lp.gravity = (lp.gravity and Gravity.HORIZONTAL_GRAVITY_MASK) or Gravity.TOP
+            lp.bottomMargin = 0
+            lp.topMargin = maxOf(arriba, (rz?.bottom ?: 0) + hueco).coerceAtMost((contenido.height - rv.height() - dp(16)).coerceAtLeast(0))
         }
         ventana.layoutParams = lp
     }
