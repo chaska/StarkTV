@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Dialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Shader
@@ -25,11 +26,14 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import com.chaska.inicio.pap.Pap
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import java.io.File
 
 /**
@@ -1381,12 +1385,18 @@ class MainActivity : Activity() {
         }
         val dir = r.direccion
         panel.addView(nota(if (dir != null) "En el navegador del móvil o del ordenador, conectado a la misma wifi, abre:" else "La TV no tiene red: conéctala a la wifi o por cable."))
-        if (dir != null) panel.addView(TextView(this).apply {
-            text = dir
-            textSize = 22f
-            setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(10), dp(12), dp(4))
-        }.conFuente(medio = true))
+        if (dir != null) panel.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ImageView(this@MainActivity).apply { setImageBitmap(generarQr(dir, dp(96))) },
+                LinearLayout.LayoutParams(dp(96), dp(96)).apply { marginEnd = dp(14) })
+            addView(TextView(this@MainActivity).apply {
+                text = dir
+                textSize = 22f
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(10), 0, dp(4))
+            }.conFuente(medio = true))
+        })
         // La clave, nueva cada vez que se abre esta pantalla; la página la pide antes de dejar enviar nada.
         if (dir != null) {
             panel.addView(nota("y escribe esta clave:"))
@@ -1717,6 +1727,15 @@ class MainActivity : Activity() {
     }
 
     // ---------- Utilidades ----------
+
+    /** QR con la URL de «Recibir fondos», para no tener que teclear la IP y el puerto; la clave de 6
+     *  cifras no va en el QR (se sigue escribiendo a mano), para que escanear no baste por sí solo. */
+    private fun generarQr(texto: String, lado: Int): Bitmap {
+        val m = QRCodeWriter().encode(texto, BarcodeFormat.QR_CODE, lado, lado)
+        val bmp = Bitmap.createBitmap(lado, lado, Bitmap.Config.RGB_565)
+        for (x in 0 until lado) for (y in 0 until lado) bmp.setPixel(x, y, if (m.get(x, y)) Color.BLACK else Color.WHITE)
+        return bmp
+    }
 
     private fun nota(t: String) = TextView(this).apply {
         text = t

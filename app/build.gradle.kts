@@ -13,8 +13,8 @@ android {
         applicationId = "com.chaska.inicio"
         minSdk = 28
         targetSdk = 34
-        versionCode = 102
-        versionName = "0.9.75"
+        versionCode = 103
+        versionName = "0.9.76"
     }
 
     // Firma propia: si existe keystore.properties en la raíz (NUNCA va a GitHub, está en .gitignore),
@@ -62,8 +62,9 @@ android.applicationVariants.all {
     }
 }
 
-// Casi sin librerías, para gastar la mínima RAM (la TV tiene 1 GB). La única: dadb (Apache 2.0),
-// para que Stark TV hable con la depuración de la propia tele y pueda colocar las ventanas del PAP.
+// Casi sin librerías, para gastar la mínima RAM (la TV tiene 1 GB). dadb (Apache 2.0) para que
+// Stark TV hable con la depuración de la propia tele y pueda colocar las ventanas del PAP; zxing-core
+// (Apache 2.0, sin nada de Android) solo para dibujar el QR de «Recibir fondos», sin gasto en caliente.
 dependencies {
     implementation("dev.mobile:dadb:1.2.9") {
         // dadb publica por error sus librerías de pruebas como dependencias: fuera.
@@ -72,4 +73,5 @@ dependencies {
         exclude(group = "org.opentest4j")
         exclude(group = "org.apiguardian")
     }
+    implementation("com.google.zxing:core:3.5.3")
 }
